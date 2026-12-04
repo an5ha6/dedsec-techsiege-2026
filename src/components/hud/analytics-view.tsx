@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { CATEGORIES, CATEGORY_LABEL, CLOSED, TOTAL_CREWS, type Report } from "@/lib/domain";
 import { anonymizedRiskFeed, auditLogCsv, CORRIDORS, evidenceIntegrity, hazardByWard, lensComparison, resolutionTrend, slaBreakdown } from "@/lib/analytics";
-import { EvidenceThumb, InspectorDrawer, photoOf, type Inspection } from "./inspector";
+import { InspectorDrawer, photoOf, type Inspection } from "./inspector";
 import { inr, type Band, type Triaged } from "@/lib/triage";
 import { cn } from "@/lib/utils";
 
@@ -445,7 +445,7 @@ function Dot({ left, top, color, title }: { left: number; top: number; color: st
   return <span title={title} className={cn("pointer-events-none absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-[#0c0d10]", EASE)} style={{ left: `${left}%`, top: `${top}%`, background: color }} />;
 }
 
-// ---- Key insights: context, recommended action and an evidence thumbnail per card ----
+// ---- Key insights: compact cards; context, recommended action and evidence open in the inspector ----
 const H = 3_600_000;
 const corridorsOf = (xs: Triaged[]) => [...new Set(xs.map((t) => t.locality).filter((l) => CORRIDORS.includes(l)))];
 const cost = (xs: Triaged[]) => lakh(xs.reduce((s, t) => s + t.costInr, 0));
@@ -554,20 +554,18 @@ function Insights({
       {items.map((it) => (
         <button
           key={it.title}
-          onClick={() => onPick({ title: it.title, subtitle: it.context, items: it.items, context: [`Recommended: ${it.action}`], evidence: true })}
-          className="group flex min-h-0 flex-1 items-center gap-4 rounded-lg border border-white/10 bg-white/[0.02] px-3 text-left transition-colors duration-200 hover:border-white/20 hover:bg-white/[0.05]"
+          onClick={() => onPick({ title: it.title, subtitle: it.context, items: it.items, context: [`→ Recommended: ${it.action}`], evidence: true })}
+          title="Open cases, evidence and recommended action"
+          className="group flex min-h-0 flex-1 items-center gap-3 overflow-hidden rounded-lg border border-white/10 bg-white/[0.02] px-4 text-left transition-colors duration-200 hover:border-white/20 hover:bg-white/[0.05]"
         >
-          <EvidenceThumb item={it.items.find((t) => photoOf(t)) ?? it.items[0]} className="h-[72px] w-[112px] shrink-0" />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className={cn("grid size-6 shrink-0 place-items-center rounded-md", it.tone)}>
-                <it.icon className="size-3.5" />
-              </span>
-              <span className="truncate text-[15px] font-semibold text-zinc-50">{it.title}</span>
-            </div>
-            <div className="mt-1 truncate text-[13px] text-zinc-400">{it.context}</div>
-            <div className="truncate text-[13px] text-amber-300/90">→ {it.action}</div>
-          </div>
+          {/* Details (context, action, evidence) open in the inspector on click, so cards never overflow. */}
+          <span className={cn("grid size-8 shrink-0 place-items-center rounded-md", it.tone)}>
+            <it.icon className="size-4" />
+          </span>
+          <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-zinc-50">{it.title}</span>
+          <span className="shrink-0 text-xs text-zinc-500 tabular-nums">
+            {it.items.length} case{it.items.length === 1 ? "" : "s"}
+          </span>
           <ArrowRight className="size-4 shrink-0 text-zinc-600 transition-colors duration-200 group-hover:text-zinc-200" />
         </button>
       ))}
