@@ -62,6 +62,8 @@ export interface EscalationStep {
   level: number;
   reason: string;
   auto: boolean;
+  /** SLA breach stage this auto step records (1 = breached, 2 = 24 h+ overdue). */
+  stage?: number;
 }
 
 export interface Reporter {

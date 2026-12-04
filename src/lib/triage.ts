@@ -176,15 +176,23 @@ export function slaOf(r: Report, now: number): Sla {
   return { applies, deadline, remainingMs, state: remainingMs < 0 ? "breached" : remainingMs < 24 * H ? "at-risk" : "ok" };
 }
 
-/** Breach escalates one rung (Executive Engineer); 24 h further overdue goes to the Commissioner. */
-export function autoEscalation(r: Report, now: number): { level: number; reason: string } | null {
+/**
+ * Breach escalates one rung (Executive Engineer); 24 h further overdue goes to the Commissioner.
+ * Each breach stage is logged once, even when a manual escalation already reached that level,
+ * so the breach record never depends on who escalated first.
+ */
+export function autoEscalation(r: Report, now: number): { level: number; stage: number; reason: string } | null {
   const sla = slaOf(r, now);
   if (sla.state !== "breached") return null;
-  const target = -sla.remainingMs >= 24 * H ? 2 : 1;
-  if ((r.escalationLevel ?? 0) >= target) return null;
+  const stage = -sla.remainingMs >= 24 * H ? 2 : 1;
+  const logged = Math.max(0, ...(r.escalations ?? []).map((e) => e.stage ?? 0));
+  if (logged >= stage) return null;
+  const current = r.escalationLevel ?? 0;
+  const base = stage === 2 ? "Auto: 72 h SLA overdue by 24 h+, still open" : "Auto: 72 h critical SLA breached";
   return {
-    level: target,
-    reason: target === 2 ? "Auto: 72 h SLA overdue by 24 h+, still open" : "Auto: 72 h critical SLA breached",
+    level: Math.max(current, stage),
+    stage,
+    reason: current >= stage ? `${base}; already with ${AUTHORITIES[current]}, breach logged` : base,
   };
 }
 
@@ -231,7 +239,7 @@ export function applyPatch(r: Report, p: Patch, now: number): Report {
 /** Record an automatic escalation if the SLA requires one. */
 export function applyAutoEscalation(r: Report, now: number): Report | null {
   const a = autoEscalation(r, now);
-  return a && { ...r, escalationLevel: a.level, escalations: [...(r.escalations ?? []), { at: now, level: a.level, reason: a.reason, auto: true }] };
+  return a && { ...r, escalationLevel: a.level, escalations: [...(r.escalations ?? []), { at: now, level: a.level, reason: a.reason, auto: true, stage: a.stage }] };
 }
 
 // ---- Scoring ----

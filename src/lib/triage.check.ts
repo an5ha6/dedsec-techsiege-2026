@@ -90,6 +90,28 @@ assert.ok(triage(esc1, { now: now + 73 * H }).score > triage(crit, { now: now + 
 const manual = applyPatch(crit, { escalate: "Public safety" }, now);
 assert.equal(manual.escalations![0].reason, "Public safety");
 
+// manual escalation before the deadline must not hide the breach
+const breaches = (r: Report) => (r.escalations ?? []).filter((e) => e.auto).length;
+const mB1 = applyAutoEscalation(manual, now + 73 * H)!;
+assert.ok(mB1, "breach logged even though already at Executive Engineer");
+assert.equal(mB1.escalationLevel, 1, "no extra rung for the same stage");
+assert.equal(breaches(mB1), 1);
+assert.match(mB1.escalations!.at(-1)!.reason, /already with Executive Engineer/);
+assert.equal(applyAutoEscalation(mB1, now + 80 * H), null, "stage 1 logged once");
+const mB2 = applyAutoEscalation(mB1, now + 97 * H)!;
+assert.equal(mB2.escalationLevel, 2);
+assert.equal(breaches(mB2), 2);
+assert.equal(applyAutoEscalation(mB2, now + 120 * H), null, "stage 2 logged once");
+// manually at the top rung: both stages still logged, level stays at Commissioner
+const top = applyPatch(manual, { escalate: "Ward councillor complaint" }, now);
+const tB2 = applyAutoEscalation(applyAutoEscalation(top, now + 73 * H)!, now + 97 * H)!;
+assert.equal(tB2.escalationLevel, 2);
+assert.equal(breaches(tB2), 2);
+// first seen already 24 h+ overdue: one stage-2 entry, no later stage-1 entry
+const late = applyAutoEscalation(crit, now + 98 * H)!;
+assert.equal(late.escalationLevel, 2);
+assert.equal(applyAutoEscalation(late, now + 99 * H), null);
+
 // seed SLA mix is deterministic: something breached, something at risk
 const states = q.map((t) => t.sla.state);
 assert.ok(states.includes("breached") && states.includes("at-risk"));
