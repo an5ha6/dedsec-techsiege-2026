@@ -300,7 +300,7 @@ export function FieldApp() {
       setSyncNote(`${id} updated locally (pending server sync).`);
       return;
     }
-    const ok = await patchReport({ id, ...p }).catch(() => false);
+    const ok = await patchReport({ id, ...p, actor: "FIELD CREW" }).catch(() => false);
     setSyncNote(
       ok
         ? `${id} updated → ${p.status ?? p.flag ?? "updated"} (live on command HUD).`

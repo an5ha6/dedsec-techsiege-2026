@@ -4,7 +4,9 @@ import { seedReports, T0, type Report } from "./domain";
 import { PATCH, POST } from "../app/api/reports/route";
 import { GET as reporterGet } from "../app/api/reporter/route";
 import { POST as simulate } from "../app/api/simulate/route";
-import { all } from "./store";
+import { all, ledger } from "./store";
+import { POST as ledgerPost } from "../app/api/ledger/route";
+import { isFulfilled, ledgerCsv, RTI_REQUESTS, rtiPacket } from "./compliance";
 import { citizenStatus, fromServer, toEvidence } from "./citizen-sync";
 import { fallbackRoute, pointAlong } from "./route";
 import { anonymizedRiskFeed, auditLogCsv, evidenceIntegrity, hazardByWard, lensComparison, resolutionTrend, slaBreakdown } from "./analytics";
@@ -247,6 +249,37 @@ async function checkApiInputs() {
     const lenses = lensComparison(live, Date.now(), 1_500_000);
     assert.equal(lenses.length, 3);
     for (const l of lenses) assert.ok(l.fundedCostInr <= 1_500_000 || l.utilizationPct === 100);
+    for (const l of lenses) assert.equal(l.fundedItems.length, l.funded, "lens drill-down lists every funded case");
+  }
+
+  // Action ledger: seed history, evidence intake, operator patches with score/rank deltas, client entries.
+  {
+    const log = ledger();
+    assert.ok(log.some((e) => e.kind === "EVIDENCE" && e.action === "reported" && e.assetId === "MNG-1001"), "seed intake backfilled");
+    assert.ok(log.some((e) => e.kind === "EVIDENCE" && e.action === "corroborated" && e.actor === "CITIZEN"), "corroboration recorded");
+    const n = log.length;
+    await PATCH(new Request("http://localhost/api/reports", { method: "PATCH", body: JSON.stringify({ id: "MNG-1003", status: "dispatched", actor: "COMMANDER", reason: "check" }) }));
+    const d = ledger().at(-1)!;
+    assert.equal(ledger().length, n + 1);
+    assert.ok(d.kind === "DISPATCH" && d.actor === "COMMANDER" && d.assetId === "MNG-1003" && d.rankTo !== undefined && d.scoreTo !== undefined, "dispatch logged with rank and score");
+    await PATCH(new Request("http://localhost/api/reports", { method: "PATCH", body: JSON.stringify({ id: "MNG-1003", escalate: "check escalation", actor: "SYSTEM" }) }));
+    const esc = ledger().at(-1)!;
+    assert.ok(esc.kind === "ESCALATION" && esc.actor === "OPERATOR", "server-only actors cannot be claimed by clients");
+    const bad = await ledgerPost(new Request("http://localhost/api/ledger", { method: "POST", body: JSON.stringify({ actor: "SLA TIMER", kind: "POLICY", action: "x", justification: "" }) }));
+    assert.equal(bad.status, 400, "client cannot post as SLA timer");
+    const ok = await ledgerPost(new Request("http://localhost/api/ledger", { method: "POST", body: JSON.stringify({ id: "C-check-1", actor: "RTI DESK", kind: "POLICY", action: "RTI fulfilled", assetId: RTI_REQUESTS[0].id, justification: "check" }) }));
+    assert.equal(ok.status, 201);
+    await ledgerPost(new Request("http://localhost/api/ledger", { method: "POST", body: JSON.stringify({ id: "C-check-1", actor: "RTI DESK", kind: "POLICY", action: "RTI fulfilled", assetId: RTI_REQUESTS[0].id, justification: "check" }) }));
+    assert.equal(ledger().filter((e) => e.id === "C-check-1").length, 1, "client entries are idempotent by ID");
+    assert.ok(isFulfilled(RTI_REQUESTS[0].id, ledger()) && !isFulfilled(RTI_REQUESTS[1].id, ledger()));
+    const lq = buildQueue(all(), { now: Date.now() });
+    for (const r of RTI_REQUESTS) {
+      const pk = rtiPacket(r, lq, ledger(), Date.now());
+      const text = JSON.stringify(pk.json) + pk.csv;
+      for (const rep of all()) for (const id of rep.reporterIds ?? []) assert.ok(!text.includes(id), `RTI packet ${r.id} leaks a device id`);
+    }
+    assert.ok(rtiPacket(RTI_REQUESTS[0], lq, ledger(), Date.now()).cases > 0, "Kodialbail drain request matches live cases");
+    assert.ok(ledgerCsv(ledger()).startsWith("time_ist,actor,type,action"));
   }
 
   // Stress test adds 500 alerts next to live reports, and RESET removes only those.

@@ -1,4 +1,4 @@
-import { all, subscribe, type StreamEvent } from "@/lib/store";
+import { all, ledger, subscribe, type StreamEvent } from "@/lib/store";
 
 export async function GET(request: Request) {
   const enc = new TextEncoder();
@@ -7,7 +7,7 @@ export async function GET(request: Request) {
     start(controller) {
       let closed = false;
       const send = (e: StreamEvent) => controller.enqueue(enc.encode(`data: ${JSON.stringify(e)}\n\n`));
-      send({ type: "snapshot", reports: all() });
+      send({ type: "snapshot", reports: all(), ledger: ledger() });
       const unsub = subscribe(send);
       const ping = setInterval(() => { if (!closed) controller.enqueue(enc.encode(":keepalive\n\n")); }, 15_000);
       const onAbort = () => {

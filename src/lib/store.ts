@@ -1,10 +1,11 @@
 // In-memory report store + SSE fan-out, intake hygiene and SLA auto-escalation.
 // shortcut: single Node process, data resets on restart; move to SQLite/Redis if deployed beyond one box.
-import { DAILY_REPORT_CAP, seedReports, type Report, type Reporter } from "./domain";
+import { AUTHORITIES, CATEGORY_LABEL, DAILY_REPORT_CAP, seedLedger, seedReports, type LedgerActor, type LedgerEntry, type LedgerKind, type Report, type Reporter } from "./domain";
 import {
   adjustTrust,
   applyAutoEscalation,
   applyPatch,
+  buildQueue,
   evidencePoint,
   findDuplicate,
   quotaStatus,
@@ -17,19 +18,9 @@ import {
 } from "./triage";
 
 export type StreamEvent =
-  | { type: "snapshot"; reports: Report[]; event?: "SIMULATION_BATCH" }
-  | { type: "upsert"; report: Report; created: boolean; corroborated?: boolean };
-
-export interface AuditEntry {
-  id: string;
-  reportId: string;
-  action: "created" | "corroborated" | "updated" | "sla_escalated";
-  actorRole: string;
-  actorDeviceId: string | null;
-  timestamp: number;
-  summary: string;
-  delta: Record<string, unknown>;
-}
+  | { type: "snapshot"; reports: Report[]; ledger?: LedgerEntry[]; event?: "SIMULATION_BATCH" }
+  | { type: "upsert"; report: Report; created: boolean; corroborated?: boolean }
+  | { type: "ledger"; entry: LedgerEntry };
 
 type Listener = (e: StreamEvent) => void;
 
@@ -37,25 +28,31 @@ interface Store {
   reports: Map<string, Report>;
   reporters: Map<string, Reporter>;
   listeners: Set<Listener>;
-  auditLogs: AuditEntry[];
+  ledger: LedgerEntry[];
+  ledgerSeq: number;
   seq: number;
 }
 
 const SWEEP_MS = 30_000;
+const LEDGER_CAP = 400;
 
 // Survive dev hot reloads: route modules can be re-evaluated, globalThis is not.
 const g = globalThis as unknown as { __mngStore?: Store };
 const store: Store = (g.__mngStore ??= init());
 
 function init(): Store {
+  // seed ages are relative to boot so SLA states look the same on every demo
+  const seeds = seedReports(Date.now());
   const s: Store = {
-    // seed ages are relative to boot so SLA states look the same on every demo
-    reports: new Map(seedReports(Date.now()).map((r) => [r.id, r])),
+    reports: new Map(seeds.map((r) => [r.id, r])),
     reporters: new Map(),
     listeners: new Set(),
-    auditLogs: [],
+    ledger: [],
+    ledgerSeq: 1,
     seq: 2001,
   };
+  s.ledger = seedLedger(seeds);
+  s.ledgerSeq = s.ledger.length + 1;
   queueMicrotask(() => sweep());
   setInterval(() => sweep(), SWEEP_MS).unref?.();
   return s;
@@ -73,17 +70,32 @@ function emit(e: StreamEvent) {
   for (const fn of store.listeners) fn(e);
 }
 
-function put(r: Report, extra: { created?: boolean; corroborated?: boolean; action?: AuditEntry["action"]; actorDeviceId?: string; actorRole?: string; delta?: Record<string, unknown> } = {}) {
+function put(r: Report, extra: { created?: boolean; corroborated?: boolean } = {}) {
   store.reports.set(r.id, r);
   emit({ type: "upsert", report: r, created: extra.created ?? false, corroborated: extra.corroborated });
-  if (extra.created || extra.corroborated || extra.action) {
-    const action = extra.action ?? (extra.created ? "created" : "corroborated");
-    const timestamp = Date.now();
-    store.auditLogs.push({ id: `AUD-${timestamp}-${store.auditLogs.length + 1}`, reportId: r.id, action, actorRole: extra.actorRole ?? (action === "created" || action === "corroborated" ? "CITIZEN" : "SYSTEM"), actorDeviceId: extra.actorDeviceId ?? null, timestamp, summary: action === "created" ? "Evidence report created" : action === "corroborated" ? "Evidence corroborated existing report" : action === "sla_escalated" ? "SLA escalation applied" : "Report updated", delta: extra.delta ?? {} });
-  }
 }
 
-export const auditEntries = () => [...store.auditLogs];
+export const ledger = () => [...store.ledger];
+
+/** Append to the action ledger and broadcast it. Entries keep their client ID when one is given, so optimistic copies merge. */
+export function record(e: Omit<LedgerEntry, "id"> & { id?: string }): LedgerEntry {
+  const entry: LedgerEntry = { ...e, id: e.id ?? `L-${store.ledgerSeq++}` };
+  if (store.ledger.some((x) => x.id === entry.id)) return entry;
+  store.ledger.push(entry);
+  if (store.ledger.length > LEDGER_CAP) store.ledger.splice(0, store.ledger.length - LEDGER_CAP);
+  emit({ type: "ledger", entry });
+  return entry;
+}
+
+/** Score and rank of one report in the default (Balanced) queue, for before/after deltas in the ledger. */
+function position(id: string, now = Date.now()) {
+  const q = buildQueue(all(), { now });
+  const i = q.findIndex((t) => t.id === id);
+  return i < 0 ? {} : { score: q[i].score, rank: i + 1 };
+}
+
+const delta = (a: { score?: number; rank?: number }, b: { score?: number; rank?: number }) => ({ scoreFrom: a.score, scoreTo: b.score, rankFrom: a.rank, rankTo: b.rank });
+
 export function broadcastBatch(reports: Report[]) { emit({ type: "snapshot", reports, event: "SIMULATION_BATCH" }); }
 export function replaceReports(reports: Report[]) {
   store.reports.clear();
@@ -145,6 +157,7 @@ export function addEvidence(e: EvidenceInput): IntakeResult {
 
   rep.submissions.push(now);
   if (dup) {
+    const before = position(dup.id, now);
     const originalReporterId = dup.originalReporterId ?? dup.reporterIds?.[0];
     const corroborations = [...(dup.corroborations ?? []), { deviceId: e.reporterId, reporterTrust: rep.trust, timestamp: now, note: e.note.slice(0, 280), evidenceUrl: e.photo }];
     const effectiveEvidenceTrust = evidenceTrust(dup.reporterTrust ?? 1, corroborations);
@@ -162,24 +175,31 @@ export function addEvidence(e: EvidenceInput): IntakeResult {
         sentAt: e.sentAt,
         receivedAt: now,
       },
-      { corroborated: true, actorDeviceId: e.reporterId },
+      { corroborated: true },
     );
     bumpTrust(originalReporterId, "corroborated");
+    record({ at: now, actor: "CITIZEN", kind: "EVIDENCE", action: "corroborated", assetId: dup.id, ...delta(before, position(dup.id, now)), justification: `Independent report merged · ${dup.evidenceCount + 1} reports now${e.photo ? " · photo attached" : ""}` });
     return { kind: "corroborated", report: store.reports.get(dup.id)!, reporter: reporterView(e.reporterId, now) };
   }
   const r = reportFromEvidence(e, `MNG-${store.seq++}`, now, rep.trust);
-  put({ ...r, originalReporterId: e.reporterId, originalReporterTrust: rep.trust, corroborators: [], corroborations: [], effectiveEvidenceTrust: rep.trust }, { created: true, actorDeviceId: e.reporterId });
+  put({ ...r, originalReporterId: e.reporterId, originalReporterTrust: rep.trust, corroborators: [], corroborations: [], effectiveEvidenceTrust: rep.trust }, { created: true });
+  record({ at: now, actor: "CITIZEN", kind: "EVIDENCE", action: "reported", assetId: r.id, ...delta({}, position(r.id, now)), justification: `${CATEGORY_LABEL[r.category]} · ${r.locality} · severity ${r.severity}${e.photo ? " · photo attached" : ""}` });
   return { kind: "created", report: store.reports.get(r.id)!, reporter: reporterView(e.reporterId, now) };
 }
 
-export function updateReport(id: string, patch: Patch, actorRole = "DISPATCHER", actorDeviceId?: string): Report | null {
+export function updateReport(id: string, patch: Patch, actor: LedgerActor = "OPERATOR", reason?: string): Report | null {
   const r = store.reports.get(id);
   if (!r) return null;
-  const updated = applyPatch(r, patch, Date.now());
-  put(updated, { action: "updated", actorRole, actorDeviceId, delta: { before: r.status, after: updated.status } });
+  const now = Date.now();
+  const before = position(id, now);
+  const updated = applyPatch(r, patch, now);
+  put(updated);
   const orig = r.reporterIds?.[0];
   if (patch.flag && r.status !== "rejected") bumpTrust(orig, patch.flag);
   else if (patch.status === "verified" && !r.verified) bumpTrust(orig, "verified");
+  const kind: LedgerKind = patch.escalate ? "ESCALATION" : patch.flag || patch.status === "verified" ? "EVIDENCE" : "DISPATCH";
+  const action = patch.flag ? `flagged ${patch.flag}` : patch.escalate ? `escalated → ${AUTHORITIES[updated.escalationLevel ?? 0]}` : `status → ${updated.status}`;
+  record({ at: now, actor, kind, action, assetId: id, ...delta(before, position(id, now)), justification: (reason ?? patch.escalate ?? `${r.status} → ${updated.status}`).slice(0, 200) });
   return store.reports.get(id)!;
 }
 
@@ -187,6 +207,10 @@ export function updateReport(id: string, patch: Patch, actorRole = "DISPATCHER",
 function sweep(now = Date.now()) {
   for (const r of store.reports.values()) {
     const next = applyAutoEscalation(r, now);
-    if (next) put(next, { action: "sla_escalated" });
+    if (!next) continue;
+    const before = position(r.id, now);
+    put(next);
+    const step = next.escalations?.at(-1);
+    record({ at: now, actor: "SLA TIMER", kind: "ESCALATION", action: `auto-escalated → ${AUTHORITIES[next.escalationLevel ?? 0]}`, assetId: r.id, ...delta(before, position(r.id, now)), justification: step?.reason ?? "72 h critical SLA breached" });
   }
 }

@@ -1,7 +1,8 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRight,
   BarChart3,
   CheckCircle2,
   ClipboardList,
@@ -15,7 +16,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { CATEGORIES, CATEGORY_LABEL, CLOSED, TOTAL_CREWS, type Report } from "@/lib/domain";
-import { anonymizedRiskFeed, auditLogCsv, evidenceIntegrity, hazardByWard, lensComparison, resolutionTrend, slaBreakdown } from "@/lib/analytics";
+import { anonymizedRiskFeed, auditLogCsv, CORRIDORS, evidenceIntegrity, hazardByWard, lensComparison, resolutionTrend, slaBreakdown } from "@/lib/analytics";
+import { EvidenceThumb, InspectorDrawer, photoOf, type Inspection } from "./inspector";
 import { inr, type Band, type Triaged } from "@/lib/triage";
 import { cn } from "@/lib/utils";
 
@@ -41,16 +43,33 @@ const BANDS: { id: Band; label: string; color: string }[] = [
 const LENS_COLOR: Record<string, string> = { balanced: "#22c55e", safety: "#38bdf8", equity: "#F59E0B" };
 const RESPONSE_TARGET_MIN = 30;
 
-function download(name: string, body: string, type: string) {
+export function download(name: string, body: string, type: string) {
   const url = URL.createObjectURL(new Blob([body], { type }));
   Object.assign(document.createElement("a"), { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-const stamp = () => new Date().toLocaleString("sv-SE", { timeZone: "Asia/Kolkata" }).replace(/[-: ]/g, "").slice(0, 12);
+export const stamp = () => new Date().toLocaleString("sv-SE", { timeZone: "Asia/Kolkata" }).replace(/[-: ]/g, "").slice(0, 12);
 const lakh = (n: number) => `₹${(n / 1e5).toFixed(1)} L`;
 
-export function AnalyticsView({ queue, reports, now, simulated, kpis }: { queue: Triaged[]; reports: Report[]; now: number; simulated: boolean; kpis: Kpis }) {
+export function AnalyticsView({
+  queue,
+  reports,
+  now,
+  simulated,
+  kpis,
+  onOpen,
+}: {
+  queue: Triaged[];
+  reports: Report[];
+  now: number;
+  simulated: boolean;
+  kpis: Kpis;
+  /** Jump to a case's Decision Packet on the tactical map. */
+  onOpen: (id: string) => void;
+}) {
   const [budget, setBudget] = useState(BUDGETS[1]);
+  const [inspect, setInspect] = useState<Inspection | null>(null);
+  const close = useCallback(() => setInspect(null), []);
   const open = useMemo(() => queue.filter((t) => !CLOSED.includes(t.status) && t.status !== "rejected"), [queue]);
   const lenses = useMemo(() => lensComparison(reports, now, budget), [reports, now, budget]);
   const trend = useMemo(() => resolutionTrend(queue, now), [queue, now]);
@@ -59,7 +78,7 @@ export function AnalyticsView({ queue, reports, now, simulated, kpis }: { queue:
   const wards = useMemo(() => hazardByWard(queue, 99), [queue]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 px-5 py-4 font-sans">
+    <div className="relative flex min-h-0 flex-1 flex-col gap-4 px-5 py-4 font-sans">
       {/* Title + exports */}
       <div className="flex shrink-0 items-center gap-4">
         <span className="h-11 w-1 rounded-full bg-amber-500" />
@@ -96,7 +115,10 @@ export function AnalyticsView({ queue, reports, now, simulated, kpis }: { queue:
       {/* Row 1 */}
       <div className="grid min-h-0 flex-1 grid-cols-[2fr_3fr] gap-4">
         <Card title="Priority Distribution" subtitle="Open infrastructure cases by priority band">
-          <PriorityDonut open={open} />
+          <PriorityDonut
+            open={open}
+            onPick={(b, label) => setInspect({ title: `${label} priority`, subtitle: `Open cases in the ${label.toLowerCase()} band, highest score first`, items: open.filter((t) => t.band === b) })}
+          />
         </Card>
         <Card
           title="Policy Lens Comparison"
@@ -121,12 +143,12 @@ export function AnalyticsView({ queue, reports, now, simulated, kpis }: { queue:
             </div>
           }
         >
-          <LensBars lenses={lenses} budget={budget} />
+          <LensBars lenses={lenses} budget={budget} onPick={(title, subtitle, items) => setInspect({ title, subtitle, items, note: "Scores as ranked under this lens" })} />
         </Card>
       </div>
 
       {/* Row 2 */}
-      <div className="grid min-h-0 flex-1 grid-cols-[4fr_3fr] gap-4">
+      <div className="grid min-h-0 flex-1 grid-cols-[1fr_1fr] gap-4">
         <Card
           title="Resolution Performance"
           subtitle="Issue resolution trend and SLA compliance (last 7 days · illustrative baseline + live today)"
@@ -140,17 +162,29 @@ export function AnalyticsView({ queue, reports, now, simulated, kpis }: { queue:
             />
           }
         >
-          <TrendChart days={trend} />
+          <TrendChart
+            days={trend}
+            onPick={(d, today) =>
+              setInspect({
+                title: `${today ? "Today" : d.label} · resolution day`,
+                subtitle: `${d.reported} reported · ${d.resolved} resolved · ${d.slaPct}% SLA compliance`,
+                items: queue.filter((t) => !t.id.startsWith("SIM-") && t.createdAt >= d.start && t.createdAt < d.start + 86_400_000),
+                note: today ? "Live cases reported today" : "Live cases from this day; daily totals include the illustrative baseline",
+              })
+            }
+          />
         </Card>
         <Card title="Key Insights" icon={BarChart3}>
-          <Insights kpis={kpis} sla={sla} integrity={integrity} wards={wards} />
+          <Insights kpis={kpis} sla={sla} integrity={integrity} wards={wards} open={open} onPick={setInspect} />
         </Card>
       </div>
+
+      <InspectorDrawer inspection={inspect} onClose={close} onOpen={onOpen} />
     </div>
   );
 }
 
-function ExportButton({ icon: Icon, label, title, onClick }: { icon: LucideIcon; label: string; title: string; onClick: () => void }) {
+export function ExportButton({ icon: Icon, label, title, onClick }: { icon: LucideIcon; label: string; title: string; onClick: () => void }) {
   return (
     <button
       onClick={onClick}
@@ -162,7 +196,7 @@ function ExportButton({ icon: Icon, label, title, onClick }: { icon: LucideIcon;
   );
 }
 
-function Kpi({ icon: Icon, iconTone, label, value, sub, tone }: { icon: LucideIcon; iconTone?: string; label: string; value: React.ReactNode; sub?: string; tone?: string }) {
+export function Kpi({ icon: Icon, iconTone, label, value, sub, tone }: { icon: LucideIcon; iconTone?: string; label: string; value: React.ReactNode; sub?: string; tone?: string }) {
   return (
     <div className="flex items-center gap-4 rounded-xl border border-white/10 bg-white/[0.03] px-5 py-3.5">
       <Icon className={cn("size-7 shrink-0 stroke-[1.5]", iconTone ?? "text-zinc-300")} />
@@ -177,7 +211,7 @@ function Kpi({ icon: Icon, iconTone, label, value, sub, tone }: { icon: LucideIc
   );
 }
 
-function Card({ title, subtitle, icon: Icon, right, children }: { title: string; subtitle?: string; icon?: LucideIcon; right?: React.ReactNode; children: React.ReactNode }) {
+export function Card({ title, subtitle, icon: Icon, right, children }: { title: string; subtitle?: string; icon?: LucideIcon; right?: React.ReactNode; children: React.ReactNode }) {
   return (
     <section className="flex min-h-0 flex-col rounded-xl border border-white/10 bg-white/[0.025] px-6 py-5">
       <header className="flex shrink-0 items-start gap-4">
@@ -209,7 +243,7 @@ function Legend({ items }: { items: { label: string; color: string; dashed?: boo
 }
 
 // ---- Priority distribution: donut + legend ----
-function PriorityDonut({ open }: { open: Triaged[] }) {
+function PriorityDonut({ open, onPick }: { open: Triaged[]; onPick: (b: Band, label: string) => void }) {
   const parts = BANDS.map((b) => ({ ...b, n: open.filter((t) => t.band === b.id).length }));
   const total = Math.max(1, open.length);
   const R = 62;
@@ -233,8 +267,11 @@ function PriorityDonut({ open }: { open: Triaged[] }) {
               strokeDasharray={`${len} ${C - len}`}
               strokeDashoffset={-offsets[i]}
               transform="rotate(-90 80 80)"
-              className="transition-[stroke-dasharray,stroke-dashoffset] duration-300 ease-out"
-            />
+              onClick={() => p.n && onPick(p.id, p.label)}
+              className={cn("transition-[stroke-dasharray,stroke-dashoffset,stroke-width] duration-300 ease-out", p.n && "cursor-pointer hover:stroke-[26]")}
+            >
+              <title>{`${p.label}: ${p.n} open · click to inspect`}</title>
+            </circle>
           );
         })}
         <text x="80" y="84" textAnchor="middle" className="fill-zinc-50 text-[34px] font-semibold tabular-nums">
@@ -246,12 +283,18 @@ function PriorityDonut({ open }: { open: Triaged[] }) {
       </svg>
       <div className="divide-y divide-white/10">
         {parts.map((p) => (
-          <div key={p.id} className="flex items-center gap-3 py-3 text-[15px]">
+          <button
+            key={p.id}
+            disabled={!p.n}
+            onClick={() => onPick(p.id, p.label)}
+            className="group flex w-full items-center gap-3 rounded-md px-2 py-3 text-left text-[15px] transition-colors duration-200 enabled:hover:bg-white/[0.04]"
+          >
             <span className="size-3.5 rounded-sm" style={{ background: p.color }} />
             <span className="flex-1 text-zinc-200">{p.label}</span>
             <span className="w-12 text-right font-semibold text-zinc-50 tabular-nums">{p.n}</span>
             <span className="w-12 text-right text-zinc-400 tabular-nums">{Math.round((p.n / total) * 100)}%</span>
-          </div>
+            <ArrowRight className="size-4 text-zinc-600 opacity-0 transition-opacity duration-200 group-enabled:group-hover:opacity-100" />
+          </button>
         ))}
       </div>
     </div>
@@ -261,12 +304,12 @@ function PriorityDonut({ open }: { open: Triaged[] }) {
 // ---- Policy lens comparison: grouped horizontal bars on one % axis ----
 type Lens = ReturnType<typeof lensComparison>[number];
 
-function LensBars({ lenses, budget }: { lenses: Lens[]; budget: number }) {
-  const metrics: { label: string; pct: (l: Lens) => number; value: (l: Lens) => string }[] = [
-    { label: "Funded Repairs", pct: (l) => (l.funded / Math.max(1, l.open)) * 100, value: (l) => `${l.funded} / ${l.open}` },
-    { label: "Committed (₹L)", pct: (l) => (l.fundedCostInr / budget) * 100, value: (l) => `${(l.fundedCostInr / 1e5).toFixed(2)} L` },
-    { label: "Critical Funded", pct: (l) => (l.criticalFunded / Math.max(1, l.criticalOpen)) * 100, value: (l) => `${l.criticalFunded} / ${l.criticalOpen}` },
-    { label: "Cascade Risk Covered", pct: (l) => l.riskCoveredPct, value: (l) => `${l.riskCoveredPct}%` },
+function LensBars({ lenses, budget, onPick }: { lenses: Lens[]; budget: number; onPick: (title: string, subtitle: string, items: Triaged[]) => void }) {
+  const metrics: { label: string; pct: (l: Lens) => number; value: (l: Lens) => string; items: (l: Lens) => Triaged[]; sub: string }[] = [
+    { label: "Funded Repairs", pct: (l) => (l.funded / Math.max(1, l.open)) * 100, value: (l) => `${l.funded} / ${l.open}`, items: (l) => l.fundedItems, sub: "Repairs funded in lens rank order" },
+    { label: "Committed (₹L)", pct: (l) => (l.fundedCostInr / budget) * 100, value: (l) => `${(l.fundedCostInr / 1e5).toFixed(2)} L`, items: (l) => l.fundedItems, sub: `Spend committed against ${inr(budget)}` },
+    { label: "Critical Funded", pct: (l) => (l.criticalFunded / Math.max(1, l.criticalOpen)) * 100, value: (l) => `${l.criticalFunded} / ${l.criticalOpen}`, items: (l) => l.fundedItems.filter((t) => t.band === "critical"), sub: "Critical-band cases inside the budget" },
+    { label: "Cascade Risk Covered", pct: (l) => l.riskCoveredPct, value: (l) => `${l.riskCoveredPct}%`, items: (l) => [...l.fundedItems].sort((a, b) => b.cascade - a.cascade), sub: "Funded cases by cascading-risk index" },
   ];
   return (
     <div className="flex h-full flex-col">
@@ -283,9 +326,17 @@ function LensBars({ lenses, budget }: { lenses: Lens[]; budget: number }) {
               <span className="text-right text-[15px] text-zinc-200">{m.label}</span>
               <div className="flex flex-col gap-1">
                 {lenses.map((l) => (
-                  <div key={l.id} className="h-2.5">
-                    <div className={cn("h-full rounded-r-sm", EASE)} style={{ width: `${Math.min(100, Math.max(0.5, m.pct(l)))}%`, background: LENS_COLOR[l.id] }} />
-                  </div>
+                  <button
+                    key={l.id}
+                    title={`${l.label} · ${m.label}: ${m.value(l)} · click to inspect`}
+                    onClick={() => onPick(`${l.label} · ${m.label}`, `${m.sub} · ${m.value(l)}`, m.items(l))}
+                    className="group block h-2.5 w-full cursor-pointer"
+                  >
+                    <div
+                      className={cn("h-full rounded-r-sm group-hover:brightness-125 group-hover:saturate-150", EASE)}
+                      style={{ width: `${Math.min(100, Math.max(0.5, m.pct(l)))}%`, background: LENS_COLOR[l.id] }}
+                    />
+                  </button>
                 ))}
               </div>
               <div className="flex flex-col text-right text-xs leading-[14px] text-zinc-300 tabular-nums">
@@ -301,7 +352,7 @@ function LensBars({ lenses, budget }: { lenses: Lens[]; budget: number }) {
         <span />
         <div className="relative h-4">
           {[0, 20, 40, 60, 80, 100].map((t) => (
-            <span key={t} className="absolute -translate-x-1/2" style={{ left: `${t}%` }}>
+            <span key={t} className={cn("absolute", t === 0 ? "" : t === 100 ? "-translate-x-full" : "-translate-x-1/2")} style={{ left: `${t}%` }}>
               {t}%
             </span>
           ))}
@@ -314,7 +365,7 @@ function LensBars({ lenses, budget }: { lenses: Lens[]; budget: number }) {
 // ---- Resolution trend: lines in a stretched SVG, dots and labels in HTML so they stay round ----
 type Day = ReturnType<typeof resolutionTrend>[number];
 
-function TrendChart({ days }: { days: Day[] }) {
+function TrendChart({ days, onPick }: { days: Day[]; onPick: (d: Day, today: boolean) => void }) {
   const maxY = Math.max(10, Math.ceil(Math.max(...days.map((d) => d.reported)) / 10) * 10);
   const x = (i: number) => 4 + (i * 92) / (days.length - 1);
   const y = (v: number) => 100 - (v / maxY) * 100;
@@ -349,6 +400,14 @@ function TrendChart({ days }: { days: Day[] }) {
           </svg>
           {days.map((d, i) => (
             <div key={d.label}>
+              <button
+                aria-label={`Inspect ${d.label}`}
+                onClick={() => onPick(d, i === days.length - 1)}
+                className="group absolute inset-y-0 w-[8%] -translate-x-1/2 cursor-pointer"
+                style={{ left: `${x(i)}%` }}
+              >
+                <span className="absolute inset-y-0 left-1/2 w-px bg-white/0 transition-colors duration-200 group-hover:bg-white/25" />
+              </button>
               <Dot left={x(i)} top={y(d.reported)} color="#38bdf8" title={`${d.label}: ${d.reported} reported`} />
               <Dot left={x(i)} top={y(d.resolved)} color="#22c55e" title={`${d.label}: ${d.resolved} resolved`} />
               <Dot left={x(i)} top={ys(d.slaPct)} color="#F59E0B" title={`${d.label}: ${d.slaPct}% SLA compliance`} />
@@ -367,9 +426,14 @@ function TrendChart({ days }: { days: Day[] }) {
         <span />
         <div className="relative h-5">
           {days.map((d, i) => (
-            <span key={d.label} className={cn("absolute -translate-x-1/2 whitespace-nowrap", i === days.length - 1 && "font-semibold text-zinc-50")} style={{ left: `${x(i)}%` }}>
+            <button
+              key={d.label}
+              onClick={() => onPick(d, i === days.length - 1)}
+              className={cn("absolute -translate-x-1/2 whitespace-nowrap transition-colors duration-200 hover:text-amber-300", i === days.length - 1 && "font-semibold text-zinc-50")}
+              style={{ left: `${x(i)}%` }}
+            >
               {i === days.length - 1 ? "Today" : d.label}
-            </span>
+            </button>
           ))}
         </div>
       </div>
@@ -378,25 +442,56 @@ function TrendChart({ days }: { days: Day[] }) {
 }
 
 function Dot({ left, top, color, title }: { left: number; top: number; color: string; title: string }) {
-  return <span title={title} className={cn("absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-[#0c0d10]", EASE)} style={{ left: `${left}%`, top: `${top}%`, background: color }} />;
+  return <span title={title} className={cn("pointer-events-none absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-[#0c0d10]", EASE)} style={{ left: `${left}%`, top: `${top}%`, background: color }} />;
 }
 
-// ---- Key insights ----
+// ---- Key insights: context, recommended action and an evidence thumbnail per card ----
+const H = 3_600_000;
+const corridorsOf = (xs: Triaged[]) => [...new Set(xs.map((t) => t.locality).filter((l) => CORRIDORS.includes(l)))];
+const cost = (xs: Triaged[]) => lakh(xs.reduce((s, t) => s + t.costInr, 0));
+const depotShort = (t: Triaged) => t.depot.name.split(" ")[0];
+
+interface Insight {
+  icon: LucideIcon;
+  tone: string;
+  title: string;
+  context: string;
+  action: string;
+  items: Triaged[];
+}
+
 function Insights({
   kpis,
   sla,
   integrity,
   wards,
+  open,
+  onPick,
 }: {
   kpis: Kpis;
   sla: ReturnType<typeof slaBreakdown>;
   integrity: ReturnType<typeof evidenceIntegrity>;
   wards: ReturnType<typeof hazardByWard>;
+  open: Triaged[];
+  onPick: (i: Inspection) => void;
 }) {
   const escalated = sla.rows.slice(1).reduce((s, r) => s + r.ok + r.atRisk + r.breached, 0);
   const judged = integrity.verified + integrity.corroborated + integrity.single + integrity.flaggedDuplicate + integrity.flaggedFalse;
   const signal = Math.round(((integrity.verified + integrity.corroborated) / Math.max(1, judged)) * 100);
+
+  const breached = open.filter((t) => t.sla.state === "breached");
+  const atRisk = open.filter((t) => t.sla.state === "at-risk");
+  const slaItems = breached.length ? breached : atRisk;
+  const worst = Math.round(Math.max(0, ...breached.map((t) => -t.sla.remainingMs)) / H);
+  const s0 = slaItems[0];
+  const slaCorr = corridorsOf(slaItems);
+
+  const evidenced = open.filter((t) => photoOf(t) || t.evidenceCount >= 2).sort((a, b) => Number(!!photoOf(b)) - Number(!!photoOf(a)) || b.evidenceCount - a.evidenceCount);
+  const singles = open.filter((t) => !t.verified && t.evidenceCount < 2);
+
   const top = [...wards].sort((a, b) => b.meanScore - a.meanScore || b.total - a.total)[0];
+  const wardItems = top ? open.filter((t) => t.locality === top.locality) : [];
+  const w0 = wardItems[0];
   const topCats = top
     ? CATEGORIES.filter((c) => top.byCategory[c])
         .sort((a, b) => top.byCategory[b] - top.byCategory[a])
@@ -404,48 +499,77 @@ function Insights({
         .map((c) => CATEGORY_LABEL[c].toLowerCase())
         .join(" + ")
     : "";
-  const items: { icon: LucideIcon; tone: string; title: string; sub: string }[] = [
+
+  const waiting = open.filter((t) => t.dispatchReady && (t.status === "open" || t.status === "verified")).sort((a, b) => b.etaMin - a.etaMin);
+  const slow = waiting[0];
+  const free = TOTAL_CREWS - kpis.crews;
+
+  const items: Insight[] = [
     kpis.breached
       ? {
           icon: AlertTriangle,
           tone: "text-red-400 bg-red-500/10",
           title: `${kpis.breached} critical case${kpis.breached === 1 ? "" : "s"} breached the 72 h SLA`,
-          sub: `${kpis.atRisk} more at risk < 24 h · ${escalated} escalated past Ward Engineer`,
+          context: `${slaCorr.length ? `Corridors: ${slaCorr.join(", ")} · ` : ""}${cost(breached)} at stake · worst ${worst} h overdue · ${escalated} escalated`,
+          action: s0 ? `Dispatch ${depotShort(s0)} crew to ${s0.id} (ETA ${s0.etaMin} min) · notify ${s0.authority}` : "Review escalation queue",
+          items: slaItems,
         }
-      : { icon: CheckCircle2, tone: "text-emerald-400 bg-emerald-500/10", title: "No critical SLA breaches", sub: `${kpis.atRisk} at risk < 24 h · auto-escalation armed` },
+      : {
+          icon: CheckCircle2,
+          tone: "text-emerald-400 bg-emerald-500/10",
+          title: "No critical SLA breaches",
+          context: `${atRisk.length} at risk < 24 h${slaCorr.length ? ` · corridors: ${slaCorr.join(", ")}` : ""} · ${cost(atRisk)} exposure`,
+          action: s0 ? `Pre-empt ${s0.id} before breach (ETA ${s0.etaMin} min)` : "Auto-escalation armed",
+          items: atRisk,
+        },
     {
       icon: ShieldCheck,
       tone: "text-emerald-400 bg-emerald-500/10",
       title: `${signal}% evidence integrity`,
-      sub: `${integrity.verified} verified, ${integrity.corroborated} corroborated (≥ 2 reports) · ${integrity.mergedSubmissions} duplicates merged`,
+      context: `${integrity.verified} verified · ${integrity.corroborated} corroborated · ${integrity.mergedSubmissions} duplicates merged · ${integrity.lowTrust} low-trust down-ranked`,
+      action: singles.length ? `Verify ${singles.length} single-source report${singles.length === 1 ? "" : "s"} before committing crews` : "All open reports corroborated",
+      items: evidenced,
     },
     top
       ? {
           icon: Layers,
           tone: "text-sky-400 bg-sky-500/10",
-          title: `${top.locality} (W${top.ward}) highest risk${top.corridor ? " · flood / accident corridor" : ""}`,
-          sub: `Mean priority score ${top.meanScore} · ${top.total} open (${topCats})`,
+          title: `${top.locality} (W${top.ward}) highest risk`,
+          context: `${top.corridor ? "Flood / accident corridor · " : ""}score ${top.meanScore} · ${top.total} open (${topCats}) · ${cost(wardItems)} backlog`,
+          action: w0 ? `Prioritise ${w0.id} from ${depotShort(w0)} depot · ETA ${w0.etaMin} min` : "Monitor",
+          items: wardItems,
         }
-      : { icon: Layers, tone: "text-sky-400 bg-sky-500/10", title: "No open hazards", sub: "All wards clear" },
+      : { icon: Layers, tone: "text-sky-400 bg-sky-500/10", title: "No open hazards", context: "All wards clear", action: "Monitor", items: [] },
     {
       icon: Clock,
       tone: "text-amber-400 bg-amber-500/10",
       title: `Median response: ${kpis.p50} min`,
-      sub: `${kpis.p50 <= RESPONSE_TARGET_MIN ? `Within target (≤ ${RESPONSE_TARGET_MIN} min)` : `Above the ${RESPONSE_TARGET_MIN} min target`} · ${TOTAL_CREWS - kpis.crews} crews available`,
+      context: `${kpis.p50 <= RESPONSE_TARGET_MIN ? `Within ${RESPONSE_TARGET_MIN} min target` : `Above ${RESPONSE_TARGET_MIN} min target`} · ${free} crews free · ${waiting.length} awaiting dispatch${slow ? ` · slowest ${slow.locality} ${slow.etaMin} min` : ""}`,
+      action: slow ? `Pre-stage a crew at ${slow.depot.name} for ${slow.locality}` : "Crews balanced",
+      items: waiting,
     },
   ];
   return (
     <div className="flex h-full flex-col gap-2.5">
       {items.map((it) => (
-        <div key={it.title} className="flex flex-1 items-center gap-4 rounded-lg border border-white/10 bg-white/[0.02] px-4 transition-colors duration-200 hover:bg-white/[0.05]">
-          <span className={cn("grid size-10 shrink-0 place-items-center rounded-lg", it.tone)}>
-            <it.icon className="size-5" />
-          </span>
-          <div className="min-w-0">
-            <div className="truncate text-[15px] font-semibold text-zinc-50">{it.title}</div>
-            <div className="truncate text-sm text-zinc-400">{it.sub}</div>
+        <button
+          key={it.title}
+          onClick={() => onPick({ title: it.title, subtitle: it.context, items: it.items, context: [`Recommended: ${it.action}`], evidence: true })}
+          className="group flex min-h-0 flex-1 items-center gap-4 rounded-lg border border-white/10 bg-white/[0.02] px-3 text-left transition-colors duration-200 hover:border-white/20 hover:bg-white/[0.05]"
+        >
+          <EvidenceThumb item={it.items.find((t) => photoOf(t)) ?? it.items[0]} className="h-[72px] w-[112px] shrink-0" />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className={cn("grid size-6 shrink-0 place-items-center rounded-md", it.tone)}>
+                <it.icon className="size-3.5" />
+              </span>
+              <span className="truncate text-[15px] font-semibold text-zinc-50">{it.title}</span>
+            </div>
+            <div className="mt-1 truncate text-[13px] text-zinc-400">{it.context}</div>
+            <div className="truncate text-[13px] text-amber-300/90">→ {it.action}</div>
           </div>
-        </div>
+          <ArrowRight className="size-4 shrink-0 text-zinc-600 transition-colors duration-200 group-hover:text-zinc-200" />
+        </button>
       ))}
     </div>
   );

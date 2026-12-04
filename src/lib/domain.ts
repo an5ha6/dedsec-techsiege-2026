@@ -206,3 +206,40 @@ export function seedReports(anchor = T0): Report[] {
     };
   });
 }
+
+// ---- Command action ledger ----
+export const LEDGER_KINDS = ["DISPATCH", "ESCALATION", "EVIDENCE", "POLICY"] as const;
+export type LedgerKind = (typeof LEDGER_KINDS)[number];
+/** Who acted. Client-posted entries may only use the operator-side actors. */
+export const LEDGER_ACTORS = ["OPERATOR", "COMMANDER", "FIELD CREW", "CITIZEN", "SENSOR NET", "SLA TIMER", "RTI DESK", "SYSTEM"] as const;
+export type LedgerActor = (typeof LEDGER_ACTORS)[number];
+export const CLIENT_ACTORS: LedgerActor[] = ["OPERATOR", "COMMANDER", "FIELD CREW", "RTI DESK"];
+
+export interface LedgerEntry {
+  id: string;
+  at: number;
+  actor: LedgerActor;
+  kind: LedgerKind;
+  /** Short verb phrase, e.g. "dispatched", "auto-escalated", "lens → Safety-First". */
+  action: string;
+  /** Report ID (MNG-xxxx / SIM-xxx) or RTI request ID. */
+  assetId?: string;
+  scoreFrom?: number;
+  scoreTo?: number;
+  rankFrom?: number;
+  rankTo?: number;
+  justification: string;
+}
+
+const SOURCE_ACTOR: Record<Source, LedgerActor> = { citizen: "CITIZEN", sensor: "SENSOR NET", inspection: "FIELD CREW" };
+
+/** Ledger history implied by seed reports (intake + past escalations), so the audit view never starts empty. */
+export function seedLedger(reports: Report[]): LedgerEntry[] {
+  return reports
+    .flatMap((r) => [
+      { at: r.createdAt, actor: SOURCE_ACTOR[r.source], kind: "EVIDENCE" as const, action: "reported", assetId: r.id, justification: `${CATEGORY_LABEL[r.category]} · ${r.locality} · ${r.evidenceCount} report${r.evidenceCount === 1 ? "" : "s"}` },
+      ...(r.escalations ?? []).map((e) => ({ at: e.at, actor: (e.auto ? "SLA TIMER" : "OPERATOR") as LedgerActor, kind: "ESCALATION" as const, action: `escalated → ${AUTHORITIES[e.level] ?? AUTHORITIES[2]}`, assetId: r.id, justification: e.reason })),
+    ])
+    .sort((a, b) => a.at - b.at)
+    .map((e, i) => ({ ...e, id: `L-${i + 1}` }));
+}

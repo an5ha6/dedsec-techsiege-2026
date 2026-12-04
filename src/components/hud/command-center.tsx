@@ -1,13 +1,14 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { Activity, BarChart3, Check, Copy, FileText, Globe, Map as MapIcon, Radio, Smartphone, Terminal, Zap } from "lucide-react";
-import { CATEGORY_LABEL, CLOSED, TOTAL_CREWS, locality, type Category, type Report } from "@/lib/domain";
+import { Activity, BarChart3, Check, Copy, FileText, Globe, Map as MapIcon, Radio, ScrollText, Smartphone, Terminal, Zap } from "lucide-react";
+import { CATEGORY_LABEL, CLOSED, TOTAL_CREWS, locality, type Category, type LedgerEntry, type Report } from "@/lib/domain";
 import { applyPatch, buildQueue, cluster, DEFAULT_WEIGHTS, FACTOR_LABEL, generateAlerts, lensRanks, median, parseCommand, POLICIES, type Patch, type PolicyId, type Weights } from "@/lib/triage";
-import { patchReport, useReports } from "@/lib/use-reports";
+import { clientEntry, mergeLedger, patchReport, useReports } from "@/lib/use-reports";
 import { cn } from "@/lib/utils";
 import { TacticalMap, type CrewRoute, type Tiles } from "./tactical-map";
 import { OpticalFeed } from "./optical-feed";
 import { AnalyticsView } from "./analytics-view";
+import { AuditView } from "./audit-view";
 import { TriageDrawer, type LensId } from "./triage-drawer";
 import { Declarations } from "./declarations";
 
@@ -18,7 +19,7 @@ interface Sim {
 }
 
 export function CommandCenter() {
-  const { reports, setReports, link, last, now } = useReports();
+  const { reports, setReports, link, last, now, ledger, setLedger } = useReports();
   const [weights, setWeightsRaw] = useState<Weights>(DEFAULT_WEIGHTS);
   const [lens, setLensId] = useState<LensId>("balanced");
   const [equity, setEquity] = useState(0);
@@ -33,7 +34,7 @@ export function CommandCenter() {
   const [lan, setLan] = useState<string>("");
   const [pub, setPub] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [view, setView] = useState<"map" | "intel">("map");
+  const [view, setView] = useState<"map" | "intel" | "audit">("map");
   const [decl, setDecl] = useState(false);
   const [clock, setClock] = useState("");
 
@@ -71,6 +72,14 @@ export function CommandCenter() {
     setWeightsRaw(p.weights);
     setEquity(p.equity);
   }
+  /** Record a browser-side action in the shared ledger (shown at once, confirmed over SSE). */
+  function log(e: Omit<LedgerEntry, "id" | "at">) {
+    setLedger((l) => mergeLedger(l, [clientEntry(e)]));
+  }
+  function pickLens(id: PolicyId) {
+    setLens(id);
+    log({ actor: "OPERATOR", kind: "POLICY", action: `lens → ${POLICIES.find((x) => x.id === id)!.label}`, justification: "Operator changed the ranking policy lens" });
+  }
   function setWeights(w: Weights) {
     setWeightsRaw(w);
     setLensId("custom");
@@ -103,13 +112,26 @@ export function CommandCenter() {
     [fullQueue],
   );
 
-  function act(id: string, p: Patch) {
+  function act(id: string, p: Patch, by: { actor: "OPERATOR" | "COMMANDER"; reason?: string } = { actor: "OPERATOR" }) {
     // optimistic local update keeps the demo working if the server link drops
     const at = Date.now();
     const patch = (r: Report) => (r.id === id ? applyPatch(r, p, at) : r);
+    if (id.startsWith("SIM-") || link !== "live") {
+      // simulated items live only in this browser; offline the server cannot record either
+      const kind = p.escalate ? "ESCALATION" : p.flag || p.status === "verified" ? "EVIDENCE" : "DISPATCH";
+      log({ ...by, kind, action: p.flag ? `flagged ${p.flag}` : p.escalate ? "escalated" : `status → ${p.status}`, assetId: id, justification: by.reason ?? p.escalate ?? "Operator action" });
+    }
     if (id.startsWith("SIM-")) return setSim((s) => s && { ...s, reports: s.reports.map(patch) });
     setReports((rs) => rs.map(patch));
-    patchReport({ id, ...p });
+    patchReport({ id, ...p, actor: by.actor, reason: by.reason });
+  }
+
+  /** Jump from analytics or the ledger to a case's Decision Packet on the map. */
+  function openPacket(id: string) {
+    setCategory(null);
+    setLoc(null);
+    setView("map");
+    select(id);
   }
 
   function select(id: string) {
@@ -122,6 +144,7 @@ export function CommandCenter() {
     if (sim) {
       setSim(null);
       setReply("Simulation cleared.");
+      log({ actor: "OPERATOR", kind: "POLICY", action: "simulation cleared", justification: "500 synthetic alerts removed" });
       return;
     }
     const t0 = performance.now();
@@ -130,6 +153,7 @@ export function CommandCenter() {
     const cl = cluster(q);
     const ms = performance.now() - t0;
     setSim({ reports: alerts, ms, clusters: cl.length });
+    log({ actor: "OPERATOR", kind: "EVIDENCE", action: "stress test: 500 alerts", justification: `Triaged + clustered in ${ms.toFixed(1)} ms` });
     setReply(`500 alerts triaged + clustered in ${ms.toFixed(2)} ms → ${cl.filter((c) => c.count >= 3).length} hotspots, ${q.filter((x) => x.band === "critical").length} critical.`);
     setFocus({ lat: 12.9, lng: 74.85, zoom: 12, nonce: Date.now() });
   }
@@ -137,11 +161,15 @@ export function CommandCenter() {
   function run(e: React.FormEvent) {
     e.preventDefault();
     const c = parseCommand(cmd);
+    const by = { actor: "COMMANDER" as const, reason: `Commander: "${cmd.trim().slice(0, 60)}"` };
+    let msg: string;
+    let policy: string | null = null;
     if (c.kind === "category") {
       setCategory(c.category);
       setLoc(null);
       const top = fullQueue.find((t) => t.category === c.category && !CLOSED.includes(t.status));
-      setReply(`Queue filtered to ${CATEGORY_LABEL[c.category]}. Top: ${top ? `${top.id} (${top.score}) ${top.locality}` : "none"}.`);
+      msg = `Queue filtered to ${CATEGORY_LABEL[c.category]}. Top: ${top ? `${top.id} (${top.score}) ${top.locality}` : "none"}.`;
+      policy = `filter → ${CATEGORY_LABEL[c.category]}`;
       if (top) select(top.id);
     } else if (c.kind === "focus") {
       const l = locality(c.locality);
@@ -149,31 +177,37 @@ export function CommandCenter() {
       setCategory(null);
       setFocus({ lat: l.lat, lng: l.lng, zoom: 15, nonce: Date.now() });
       const n = fullQueue.filter((t) => t.locality === l.name && !CLOSED.includes(t.status)).length;
-      setReply(`Focused ${l.name} (ward ${l.ward}): ${n} open case${n === 1 ? "" : "s"}.`);
+      msg = `Focused ${l.name} (ward ${l.ward}): ${n} open case${n === 1 ? "" : "s"}.`;
+      policy = `focus → ${l.name}`;
     } else if (c.kind === "dispatch") {
       const pool = queue.filter((t) => t.dispatchReady && (t.status === "open" || t.status === "verified"));
       const crit = pool.filter((t) => t.band === "critical");
       const picks = (crit.length ? crit : pool).slice(0, Math.min(c.count, TOTAL_CREWS - crews));
-      picks.forEach((t) => act(t.id, { status: "dispatched" }));
-      setReply(picks.length ? `Dispatched ${picks.length} crew${picks.length > 1 ? "s" : ""}: ${picks.map((t) => `${t.id} from ${t.depot.name} (ETA ${t.etaMin} min)`).join(", ")}.` : "No dispatch-ready items (or all crews busy).");
+      picks.forEach((t) => act(t.id, { status: "dispatched" }, { ...by, reason: `${by.reason} · ${t.depot.name}, ETA ${t.etaMin} min` }));
+      msg = picks.length ? `Dispatched ${picks.length} crew${picks.length > 1 ? "s" : ""}: ${picks.map((t) => `${t.id} from ${t.depot.name} (ETA ${t.etaMin} min)`).join(", ")}.` : "No dispatch-ready items (or all crews busy).";
     } else if (c.kind === "weight") {
       setWeights({ ...weights, [c.factor]: 60 });
-      setReply(`Re-ranked with ${FACTOR_LABEL[c.factor]} weighted up.`);
+      msg = `Re-ranked with ${FACTOR_LABEL[c.factor]} weighted up.`;
+      policy = `weight ↑ ${FACTOR_LABEL[c.factor]}`;
     } else if (c.kind === "lens") {
       setLens(c.policy);
       const p = POLICIES.find((x) => x.id === c.policy)!;
-      setReply(`Policy lens: ${p.label}. ${p.blurb}.`);
+      msg = `Policy lens: ${p.label}. ${p.blurb}.`;
+      policy = `lens → ${p.label}`;
     } else if (c.kind === "escalate") {
       const due = active.filter((t) => (t.sla.state === "at-risk" || t.sla.state === "breached") && (t.escalationLevel ?? 0) < 2 && !t.id.startsWith("SIM-"));
-      due.forEach((t) => act(t.id, { escalate: t.sla.state === "breached" ? "Commander: 72 h SLA breached" : "Commander: SLA at risk, escalate before breach" }));
-      setReply(due.length ? `Escalated ${due.length}: ${due.map((t) => t.id).join(", ")}.` : "Nothing at risk or breached.");
+      due.forEach((t) => act(t.id, { escalate: t.sla.state === "breached" ? "Commander: 72 h SLA breached" : "Commander: SLA at risk, escalate before breach" }, by));
+      msg = due.length ? `Escalated ${due.length}: ${due.map((t) => t.id).join(", ")}.` : "Nothing at risk or breached.";
     } else if (c.kind === "reset") {
       setCategory(null);
       setLoc(null);
       setLens("balanced");
       setFocus({ lat: 12.9141, lng: 74.856, zoom: 13, nonce: Date.now() });
-      setReply("Filters and weights reset.");
-    } else setReply("Unknown command. Try: prioritize drains · focus Kodialbail · dispatch top critical · safety first · escalate overdue · reset");
+      msg = "Filters and weights reset.";
+      policy = "filters + weights reset";
+    } else msg = "Unknown command. Try: prioritize drains · focus Kodialbail · dispatch top critical · safety first · escalate overdue · reset";
+    setReply(msg);
+    if (policy) log({ actor: "COMMANDER", kind: "POLICY", action: policy, justification: `${by.reason} → ${msg}`.slice(0, 240) });
     setCmd("");
   }
 
@@ -195,6 +229,7 @@ export function CommandCenter() {
             [
               ["map", "TACTICAL MAP", MapIcon],
               ["intel", "ANALYTICS & INTEL", BarChart3],
+              ["audit", "AUDIT & COMPLIANCE", ScrollText],
             ] as const
           ).map(([id, label, Icon]) => (
             <button
@@ -202,7 +237,7 @@ export function CommandCenter() {
               role="tab"
               aria-selected={view === id}
               onClick={() => setView(id)}
-              className={cn("flex items-center gap-1.5 px-2.5", view === id ? "bg-amber-500/15 text-amber-300" : "text-zinc-500 hover:text-zinc-200")}
+              className={cn("flex items-center gap-1.5 px-2.5 transition-colors duration-200", view === id ? "bg-amber-500/15 text-amber-300" : "text-zinc-500 hover:text-zinc-200")}
             >
               <Icon className="size-3.5" /> {label}
             </button>
@@ -266,13 +301,18 @@ export function CommandCenter() {
       </header>
 
       {/* Map + drawer, or the analytics view */}
-      {view === "intel" ? (
-        <main className="flex min-h-0 flex-1">
+      {view === "audit" ? (
+        <main className="flex min-h-0 flex-1 animate-in duration-300 fade-in">
+          <AuditView ledger={ledger} queue={fullQueue} now={now} onOpen={openPacket} onLog={log} />
+        </main>
+      ) : view === "intel" ? (
+        <main className="flex min-h-0 flex-1 animate-in duration-300 fade-in">
           <AnalyticsView
             queue={fullQueue}
             reports={allReports}
             now={now}
             simulated={!!sim}
+            onOpen={openPacket}
             kpis={{ active: active.length, critical, breached, atRisk, p50, health, crews, backlogInr: active.reduce((s, t) => s + t.costInr, 0) }}
           />
         </main>
@@ -310,7 +350,7 @@ export function CommandCenter() {
           weights={weights}
           setWeights={setWeights}
           lens={lens}
-          setLens={setLens}
+          setLens={pickLens}
           ranks={ranks}
           now={now}
           filterLabel={filterLabel}

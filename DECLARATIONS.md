@@ -38,13 +38,15 @@ Policy lenses are:
 
 ## APIs, datasets, and libraries
 
-- **App APIs:** local Next.js route handlers for `/api/reports`, `/api/stream` (SSE), `/api/lan`, and `/api/reporter`.
+- **App APIs:** local Next.js route handlers for `/api/reports`, `/api/stream` (SSE), `/api/lan`, `/api/reporter`, `/api/ledger`, `/api/commander` and `/api/simulate`.
 - **External API/data:** No external infrastructure API or official dataset is currently wired in. The infrastructure records, condition/usage/cascade values, ward service-gap values, and locality coordinates are synthetic or illustrative. Locality coordinates are approximate centroids, not surveyed asset locations.
 - **Map tiles:** OpenStreetMap standard tiles, optional and keyless; network access is needed to display tiles. Offline grid fallback is available.
 - **Crew routes:** public OSRM demo router (`router.project-osrm.org`), optional; only depot and incident coordinates are sent. Offline, a deterministic local street-grid path is drawn instead.
 - **Depots:** 4 municipal yards (Lalbagh, Kavoor, Kankanady, Baikampady) at approximate area coordinates chosen for the demo, not surveyed addresses.
 - **CAM-04 feed:** shows the newest `/field` photo; otherwise locally drawn illustrations in `public/cam/`, badged `SIMULATED CAM FEED`. No real camera or webcam API is used.
 - **Analytics & exports:** the Analytics & Intel charts and both exports are computed in the browser from the live triage store. The anonymized risk feed (JSON) and RTI/audit log (CSV) carry no reporter or device identifiers, photos or free-text notes; incident locations are rounded to about 100 m. Seed records, ward service gaps and costs are illustrative demo values. The 7-day resolution trend starts from a deterministic illustrative baseline per day; live reports are added on top and today's SLA compliance is the live figure.
+- **Action ledger:** recorded in the server's memory and streamed over SSE (`/api/ledger` accepts operator-side entries from an allow-list of actors). Seed history is backfilled from seed records; the ledger resets on restart.
+- **Illustrative placeholders:** the RTI request queue (4 sample requests) and the enterprise risk-API subscribers (segments, org counts, call volumes) are business-model placeholders, not real applications or contracts. RTI audit packets themselves are built from live, anonymized triage records. Insight thumbnails without a `/field` photo are locally drawn and badged `SIMULATED FIELD SNAPSHOT`.
 - **Public link:** optional Cloudflare quick tunnel (`npm run share`); the header reads the current link from cloudflared's local metrics endpoint.
 - **Runtime libraries:** Next.js App Router, React, TypeScript, Tailwind CSS, Leaflet, Lucide, Base UI, and project UI primitives. Package versions are recorded in `package.json` / `package-lock.json`.
 - **Deterministic simulation:** seeded `mulberry32` generator; stress action creates 500 reproducible alerts.

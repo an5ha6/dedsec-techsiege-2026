@@ -88,6 +88,8 @@ export interface LensPlan {
   /** Sum of cascade-risk index across funded items, as a share of all open cascade risk. */
   riskCoveredPct: number;
   top: string[];
+  /** Funded items as scored under this lens, in funding order. */
+  fundedItems: Triaged[];
 }
 
 export function lensComparison(reports: Report[], now: number, budgetInr: number): LensPlan[] {
@@ -108,6 +110,7 @@ export function lensComparison(reports: Report[], now: number, budgetInr: number
       criticalOpen: crit.length,
       riskCoveredPct: Math.round((risk(q.filter((t) => funded.has(t.id))) / Math.max(1, risk(q))) * 100),
       top: q.filter((t) => funded.has(t.id)).slice(0, 3).map((t) => t.id),
+      fundedItems: q.filter((t) => funded.has(t.id)),
     };
   });
 }
@@ -143,6 +146,8 @@ export function evidenceIntegrity(reports: Report[]): Integrity {
 // ---- 5. Resolution trend, last 7 days ----
 export interface TrendDay {
   label: string;
+  /** Start of the IST day, ms. */
+  start: number;
   reported: number;
   resolved: number;
   slaPct: number;
@@ -168,6 +173,7 @@ export function resolutionTrend(queue: Triaged[], now: number): TrendDay[] {
     const mine = queue.filter((t) => !t.id.startsWith("SIM-") && Math.floor((t.createdAt + IST) / DAY) === day);
     return {
       label: new Date(day * DAY).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }),
+      start: day * DAY - IST,
       reported: base + mine.length,
       resolved: Math.round(base * (0.5 + ((h >>> 8) % 30) / 100)) + mine.filter((t) => t.status === "resolved").length,
       slaPct: i === 6 ? liveSla : 86 + ((h >>> 16) % 11),

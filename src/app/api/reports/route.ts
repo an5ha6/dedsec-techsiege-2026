@@ -1,4 +1,4 @@
-import { CATEGORIES, LOCALITIES, STATUSES, type Category, type Status } from "@/lib/domain";
+import { CATEGORIES, CLIENT_ACTORS, LOCALITIES, STATUSES, type Category, type LedgerActor, type Status } from "@/lib/domain";
 import { addEvidence, updateReport } from "@/lib/store";
 
 const MAX_PHOTO = 120_000; // client downscales to a thumbnail; reject anything larger
@@ -45,10 +45,13 @@ export async function PATCH(request: Request) {
   const role = request.headers.get("x-role")?.toUpperCase() ?? "DISPATCHER";
   if (role === "CITIZEN" && (b.status === "verified" || b.status === "resolved")) return Response.json({ error: "Citizen role cannot verify or resolve reports", code: "FORBIDDEN" }, { status: 403 });
   if (b.flag !== undefined && b.flag !== "duplicate" && b.flag !== "false") return Response.json({ error: "bad flag" }, { status: 400 });
-  const r = updateReport(b.id, {
-    status: b.status as Status | undefined,
-    flag: b.flag,
-    escalate: typeof b.escalate === "string" ? b.escalate : undefined,
-  }, role, request.headers.get("x-device-id") ?? undefined);
+  // Ledger actor: an allow-listed client label, else derived from the role header.
+  const actor: LedgerActor = role === "CITIZEN" ? "CITIZEN" : CLIENT_ACTORS.includes(b.actor) ? b.actor : role === "CREW" ? "FIELD CREW" : "OPERATOR";
+  const r = updateReport(
+    b.id,
+    { status: b.status as Status | undefined, flag: b.flag, escalate: typeof b.escalate === "string" ? b.escalate.slice(0, 200) : undefined },
+    actor,
+    typeof b.reason === "string" ? b.reason.slice(0, 200) : undefined,
+  );
   return r ? Response.json(r) : Response.json({ error: "not found" }, { status: 404 });
 }

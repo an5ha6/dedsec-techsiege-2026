@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { seedReports, T0, type Report } from "./domain";
+import { seedLedger, seedReports, T0, type LedgerEntry, type Report } from "./domain";
 import type { Patch } from "./triage";
 import type { StreamEvent } from "./store";
 
@@ -21,12 +21,17 @@ export function useReports() {
   const [now, setNow] = useState(T0);
   const [link, setLink] = useState<Link>("connecting");
   const [last, setLast] = useState<Arrival | null>(null);
+  const [ledger, setLedger] = useState<LedgerEntry[]>(() => seedLedger(seedReports(T0)));
 
   useEffect(() => {
     let gotSnapshot = false;
     const boot = setTimeout(() => {
       setNow(Date.now());
-      if (!gotSnapshot) setReports(seedReports(Date.now()));
+      if (!gotSnapshot) {
+        const seeds = seedReports(Date.now());
+        setReports(seeds);
+        setLedger(seedLedger(seeds));
+      }
     }, 0);
     const tick = setInterval(() => setNow(Date.now()), 15_000);
 
@@ -38,7 +43,12 @@ export function useReports() {
       if (e.type === "snapshot") {
         gotSnapshot = true;
         setReports(e.reports);
+        if (e.ledger) setLedger((local) => mergeLedger(e.ledger!, local.filter((x) => x.id.startsWith("C-"))));
         setNow(Date.now());
+        return;
+      }
+      if (e.type === "ledger") {
+        setLedger((l) => mergeLedger(l, [e.entry]));
         return;
       }
       setReports((rs) => {
@@ -57,10 +67,26 @@ export function useReports() {
     };
   }, []);
 
-  return { reports, setReports, link, last, now };
+  return { reports, setReports, link, last, now, ledger, setLedger };
 }
 
-export async function patchReport(body: Patch & { id: string }) {
+const LEDGER_KEEP = 400;
+/** Merge by ID (server echo of an optimistic client entry replaces it), oldest first. */
+export function mergeLedger(a: LedgerEntry[], b: LedgerEntry[]): LedgerEntry[] {
+  const m = new Map(a.map((e) => [e.id, e]));
+  for (const e of b) m.set(e.id, e);
+  return [...m.values()].sort((x, y) => x.at - y.at).slice(-LEDGER_KEEP);
+}
+
+let clientSeq = 0;
+/** Ledger entry for a browser-side action: shown at once, then confirmed over SSE (same ID). */
+export function clientEntry(e: Omit<LedgerEntry, "id" | "at">): LedgerEntry {
+  const entry = { ...e, id: `C-${Date.now().toString(36)}-${++clientSeq}`, at: Date.now() };
+  void fetch("/api/ledger", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(entry) }).catch(() => {});
+  return entry;
+}
+
+export async function patchReport(body: Patch & { id: string; actor?: string; reason?: string }) {
   const res = await fetch("/api/reports", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   return res.ok;
 }
