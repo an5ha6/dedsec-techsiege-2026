@@ -37,7 +37,6 @@ interface Store {
   reports: Map<string, Report>;
   reporters: Map<string, Reporter>;
   listeners: Set<Listener>;
-  rateLimits: Map<string, number[]>;
   auditLogs: AuditEntry[];
   seq: number;
 }
@@ -54,7 +53,6 @@ function init(): Store {
     reports: new Map(seedReports(Date.now()).map((r) => [r.id, r])),
     reporters: new Map(),
     listeners: new Set(),
-    rateLimits: new Map(),
     auditLogs: [],
     seq: 2001,
   };
@@ -63,7 +61,7 @@ function init(): Store {
   return s;
 }
 
-export const dailyCap = () => DAILY_REPORT_CAP;
+export const dailyCap = () => Number(process.env.REPORT_DAILY_CAP) || DAILY_REPORT_CAP;
 export const all = () => [...store.reports.values()];
 
 export function subscribe(fn: Listener) {
@@ -120,7 +118,14 @@ function bumpTrust(id: string | undefined, e: TrustEvent) {
   rep.trust = adjustTrust(rep.trust, e);
   if (e === "verified") rep.verified++;
   if (e === "duplicate" || e === "false") rep.flagged++;
-  for (const r of store.reports.values()) if (r.reporterIds?.[0] === id) put({ ...r, reporterTrust: rep.trust });
+  for (const r of store.reports.values())
+    if (r.reporterIds?.[0] === id) put({ ...r, reporterTrust: rep.trust, effectiveEvidenceTrust: evidenceTrust(rep.trust, r.corroborations) });
+}
+
+/** Author's current trust plus a diminishing bonus per corroborating device, capped at the trust ceiling. */
+function evidenceTrust(authorTrust: number, corroborations: Report["corroborations"] = []) {
+  const bonus = corroborations.reduce((sum, c, i) => sum + (0.15 * c.reporterTrust) / Math.sqrt(i + 1), 0);
+  return Math.round(Math.min(1.5, authorTrust + bonus) * 100) / 100;
 }
 
 export type IntakeResult =
@@ -131,23 +136,18 @@ export type IntakeResult =
 export function addEvidence(e: EvidenceInput): IntakeResult {
   const now = Date.now();
   const rep = reporter(e.reporterId);
-  const attempts = store.rateLimits.get(e.reporterId) ?? rep.submissions;
-  const recent = attempts.filter((t) => t > now - 24 * 60 * 60 * 1000);
-  store.rateLimits.set(e.reporterId, recent);
-  if (recent.length >= DAILY_REPORT_CAP) return { kind: "quota", reporter: reporterView(e.reporterId, now) };
+  if (quotaStatus(rep.submissions, now, dailyCap()).remaining <= 0) return { kind: "quota", reporter: reporterView(e.reporterId, now) };
 
   const dup = findDuplicate(all(), { category: e.category, locality: e.locality, ...evidencePoint(e, now) });
   // Same device re-reporting the same issue: not counted, not corroboration.
-  if (dup?.reporterIds?.includes(e.reporterId)) return { kind: "self-repeat", report: dup, reporter: reporterView(e.reporterId, now) };
+  if (dup && (dup.reporterIds?.includes(e.reporterId) || dup.originalReporterId === e.reporterId || dup.corroborators?.includes(e.reporterId)))
+    return { kind: "self-repeat", report: dup, reporter: reporterView(e.reporterId, now) };
 
   rep.submissions.push(now);
-  store.rateLimits.set(e.reporterId, [...recent, now]);
   if (dup) {
     const originalReporterId = dup.originalReporterId ?? dup.reporterIds?.[0];
-    if (e.reporterId === originalReporterId || (dup.corroborators ?? []).includes(e.reporterId))
-      return { kind: "self-repeat", report: dup, reporter: reporterView(e.reporterId, now) };
     const corroborations = [...(dup.corroborations ?? []), { deviceId: e.reporterId, reporterTrust: rep.trust, timestamp: now, note: e.note.slice(0, 280), evidenceUrl: e.photo }];
-    const effectiveEvidenceTrust = Math.min(1, (dup.originalReporterTrust ?? dup.reporterTrust ?? 1) + corroborations.reduce((sum, item, i) => sum + (0.15 * item.reporterTrust) / Math.sqrt(i + 1), 0));
+    const effectiveEvidenceTrust = evidenceTrust(dup.reporterTrust ?? 1, corroborations);
     put(
       {
         ...dup,
@@ -164,6 +164,7 @@ export function addEvidence(e: EvidenceInput): IntakeResult {
       },
       { corroborated: true, actorDeviceId: e.reporterId },
     );
+    bumpTrust(originalReporterId, "corroborated");
     return { kind: "corroborated", report: store.reports.get(dup.id)!, reporter: reporterView(e.reporterId, now) };
   }
   const r = reportFromEvidence(e, `MNG-${store.seq++}`, now, rep.trust);

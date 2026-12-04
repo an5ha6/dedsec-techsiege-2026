@@ -31,7 +31,7 @@ export async function POST(request: Request) {
   });
   if (res.kind === "quota") {
     const resetAt = res.reporter.quota.resetAt ?? Date.now() + 86_400_000;
-    return Response.json({ error: "Daily report limit reached", code: "RATE_LIMIT_EXCEEDED", limit: 3, remaining: 0, retryAfterMs: Math.max(0, resetAt - Date.now()), resetAt, ...res }, { status: 429 });
+    return Response.json({ error: "Daily report limit reached", code: "RATE_LIMIT_EXCEEDED", limit: res.reporter.quota.cap, remaining: 0, retryAfterMs: Math.max(0, resetAt - Date.now()), resetAt, ...res }, { status: 429 });
   }
   if (res.kind === "self-repeat")
     return Response.json({ error: `You already reported this as ${res.report.id}`, ...res }, { status: 409 });

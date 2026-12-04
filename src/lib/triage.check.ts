@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { seedReports, T0, type Report } from "./domain";
 import { PATCH, POST } from "../app/api/reports/route";
 import { GET as reporterGet } from "../app/api/reporter/route";
+import { POST as simulate } from "../app/api/simulate/route";
+import { all } from "./store";
 import {
   adjustTrust,
   applyAutoEscalation,
@@ -177,6 +179,20 @@ async function checkApiInputs() {
   const fourth = await POST(new Request("http://localhost/api/reports", { method: "POST", headers: { "Content-Type": "application/json", "x-device-id": deviceId }, body: JSON.stringify({ category: "lighting", locality: "Hampankatta", severity: 2 }) }));
   assert.equal(fourth.status, 429, "fourth device report is rate limited");
   assert.equal((await fourth.json()).code, "RATE_LIMIT_EXCEEDED");
+
+  // A second device corroborating raises evidence trust above the author's own.
+  const corr = await POST(new Request("http://localhost/api/reports", { method: "POST", headers: { "x-device-id": `corr-${Date.now()}` }, body: JSON.stringify({ category: "drain", locality: "Kodialbail", severity: 5, lat: kod.lat, lng: kod.lng }) }));
+  const corrBody = await corr.json();
+  assert.equal(corrBody.kind, "corroborated");
+  assert.equal(corrBody.report.id, "MNG-1001");
+  assert.ok(corrBody.report.effectiveEvidenceTrust > 1, "corroboration adds evidence trust");
+
+  // Stress test adds 500 alerts next to live reports, and RESET removes only those.
+  const before = all().length;
+  const stress = await simulate(new Request("http://localhost/api/simulate", { method: "POST", body: JSON.stringify({ action: "STRESS_500" }) }));
+  assert.equal((await stress.json()).count, before + 500, "stress keeps live reports");
+  const reset = await simulate(new Request("http://localhost/api/simulate", { method: "POST", body: JSON.stringify({ action: "RESET" }) }));
+  assert.equal((await reset.json()).count, before, "reset removes only simulated alerts");
 
   console.log(
     `triage ok: top=${q[0].id} (${q[0].score}, ${q[0].sla.state}), lone citizen ${lone.score} vs verified ${confirmed.score}, ` +

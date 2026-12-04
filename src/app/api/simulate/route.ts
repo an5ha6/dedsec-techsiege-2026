@@ -13,7 +13,8 @@ export async function POST(request: Request) {
   }
   if (body.action === "STRESS_500") {
     const started = performance.now();
-    const reports = generateAlerts(500, 2026, Date.now());
+    // Add the batch next to live reports instead of wiping them; RESET removes it again.
+    const reports = [...all().filter((report) => !report.id.startsWith("SIM-")), ...generateAlerts(500, 2026, Date.now())];
     replaceReports(reports);
     return Response.json({ action: body.action, count: reports.length, elapsedMs: performance.now() - started, reports });
   }
