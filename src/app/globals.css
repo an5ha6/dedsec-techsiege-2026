@@ -146,6 +146,8 @@
   background-size: 24px 24px, 24px 24px, 120px 120px, 120px 120px;
 }
 .leaflet-container { background: transparent !important; font-family: var(--font-mono); }
+/* Leaflet focuses the map on click/touch for arrow-key panning; hide the browser focus ring it triggers. */
+.leaflet-container:focus, .leaflet-container:focus-visible { outline: none; }
 .leaflet-tooltip.hud-tip {
   background: #0d0f12; color: #e5e7eb; border: 1px solid rgb(255 255 255 / 12%);
   border-radius: 2px; box-shadow: none; font-size: 11px; padding: 2px 6px;
