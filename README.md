@@ -14,6 +14,12 @@ npm run check                                 # priority engine self-check
 - `/` — tactical HUD (1920x1080): map, maintenance queue, explainability drawer, telemetry, AI Commander, 500-alert stress test.
 - `/field` — mobile citizen evidence + crew verification. Open the LAN URL shown in the header on a phone on the same Wi-Fi.
 
-AI Commander commands: `prioritize drains`, `focus Kodialbail`, `dispatch top critical`, `weight evidence`, `reset`.
+AI Commander commands: `prioritize drains`, `focus Kodialbail`, `dispatch top critical`, `safety first`, `equity first`, `escalate overdue`, `weight evidence`, `reset`.
+
+## Accountability
+
+- **Intake hygiene:** 3 reports per device per rolling 24 h (`REPORT_DAILY_CAP`), reporter trust weighting, 300 m duplicate merge into corroboration, and a confidence penalty so a single unverified report cannot top the queue.
+- **72 h critical SLA:** at-risk under 24 h; breach auto-escalates Ward Engineer → Executive Engineer → Commissioner with a logged reason and a priority boost.
+- **Decision Packet:** every selected item shows factor points, adjustments, confidence, reporter trust, SLA and escalation history, cost/ETA, and its rank under Balanced / Safety-First / Equity-First lenses.
 
 Works offline: map falls back to a grid with locality labels, the commander parser is local, and data is seeded deterministically.

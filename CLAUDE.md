@@ -13,8 +13,9 @@ Mangalore / Dakshina Kannada maintenance command center. Next.js App Router + Ty
 
 - `src/lib/domain.ts` — asset/report types, Mangalore localities, deterministic seed data.
 - `src/lib/triage.ts` — explainable priority engine (condition, usage, cascade risk, citizen evidence), cost/ETA/effort, queue sort, clustering, 500-alert generator.
-- `src/lib/store.ts` — in-memory server store + SSE pub/sub (single process; resets on restart).
-- `src/app/api/stream` — SSE feed. `src/app/api/reports` — POST evidence / PATCH status.
+- `src/lib/triage.ts` also owns intake hygiene (quota, trust, confidence, proximity duplicates), the 72 h SLA + auto-escalation, policy lenses and `applyPatch` (shared by server and optimistic client updates).
+- `src/lib/store.ts` — in-memory server store + SSE pub/sub, reporter registry, SLA sweep every 30 s (single process; resets on restart).
+- `src/app/api/stream` — SSE feed. `src/app/api/reports` — POST evidence (429 quota, 409 self-repeat, 200 corroboration merge) / PATCH status, flag, escalate. `src/app/api/reporter` — trust + quota.
 - `src/app/page.tsx` — command center HUD. `src/app/field/page.tsx` — mobile citizen/crew route.
 
 ## Design

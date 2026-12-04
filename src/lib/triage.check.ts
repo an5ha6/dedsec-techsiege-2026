@@ -1,37 +1,123 @@
 // Self-check for the priority engine: `npm run check`.
 import assert from "node:assert/strict";
-import { seedReports } from "./domain";
-import { buildQueue, cluster, DEFAULT_WEIGHTS, FACTORS, generateAlerts, parseCommand, triage } from "./triage";
+import { seedReports, T0, type Report } from "./domain";
+import {
+  adjustTrust,
+  applyAutoEscalation,
+  applyPatch,
+  buildQueue,
+  cluster,
+  confidence,
+  evidencePoint,
+  findDuplicate,
+  FACTORS,
+  generateAlerts,
+  lensRanks,
+  parseCommand,
+  POLICIES,
+  quotaStatus,
+  reportFromEvidence,
+  slaOf,
+  triage,
+} from "./triage";
 
-const seed = seedReports();
-const q = buildQueue(seed);
+const H = 3_600_000;
+const now = T0;
+const seed = seedReports(T0);
+const q = buildQueue(seed, { now });
 
-// score is 0–100 and the breakdown explains it
+// score is 0–100 and breakdown + adjustments explain it
 for (const t of q) {
   assert.ok(t.score >= 0 && t.score <= 100, `${t.id} score out of range`);
-  const sum = FACTORS.reduce((s, f) => s + t.breakdown[f], 0);
-  assert.ok(Math.abs(sum - t.score) <= 1, `${t.id} breakdown ${sum} != score ${t.score}`);
+  const sum = FACTORS.reduce((s, f) => s + t.breakdown[f], 0) + t.adjustments.reduce((s, a) => s + a.pts, 0);
+  assert.ok(Math.abs(Math.min(100, Math.max(0, sum)) - t.score) <= 1, `${t.id} breakdown ${sum} != score ${t.score}`);
 }
-// queue is sorted by score
 for (let i = 1; i < q.length; i++) assert.ok(q[i - 1].score >= q[i].score, "queue not sorted");
 
-// weights matter: evidence-only scoring equals the evidence factor
-const ev = triage(seed[0], { condition: 0, usage: 0, cascade: 0, evidence: 1 });
-assert.equal(ev.score, ev.factors.evidence);
+// weights matter: evidence-only scoring of a verified item equals the evidence factor (+ SLA boosts)
+const v = seed.find((r) => r.verified && r.id === "MNG-1008")!;
+const ev = triage(v, { weights: { condition: 0, usage: 0, cascade: 0, evidence: 1 }, now });
+assert.equal(ev.raw, ev.factors.evidence);
 
-// stress test is deterministic and fast
-const a = generateAlerts(500);
-assert.deepEqual(a, generateAlerts(500));
+// ---- anti-gaming ----
+const fresh = reportFromEvidence({ category: "drain", locality: "Bejai", severity: 5, note: "", reporterId: "dev-test-1" }, "MNG-9", now);
+assert.ok(fresh.condition <= 70, "self-reported severity must not max out condition");
+const lone = triage(fresh, { now });
+const confirmed = triage({ ...fresh, verified: true, status: "verified" }, { now });
+assert.ok(confidence(fresh) < 0.5 && lone.score < confirmed.score, "uncorroborated report must rank below the same verified report");
+assert.ok(lone.flags.some((f) => f.text.includes("uncorroborated")));
+const lowTrust = triage({ ...fresh, reporterTrust: 0.4 }, { now });
+assert.ok(lowTrust.score < lone.score && lowTrust.flags.some((f) => f.tone === "bad"), "low-trust reporter weighs less");
+const rejected = buildQueue([...seed, { ...seed[0], id: "X", status: "rejected", rejectedAs: "false" }], { now });
+assert.equal(rejected.at(-1)!.id, "X", "rejected items sink to the bottom");
+
+// trust moves and is bounded
+assert.equal(adjustTrust(1, "verified"), 1.1);
+assert.equal(adjustTrust(1, "false"), 0.65);
+assert.equal(adjustTrust(0.3, "false"), 0.2);
+assert.equal(adjustTrust(1.48, "verified"), 1.5);
+
+// rolling 24 h quota
+const subs = [now - 23 * H, now - 2 * H, now - H];
+assert.deepEqual(quotaStatus(subs, now, 3), { cap: 3, used: 3, remaining: 0, resetAt: now + H });
+assert.equal(quotaStatus(subs, now + 2 * H, 3).remaining, 1, "oldest report ages out after 24 h");
+
+// proximity duplicate detection
+const kod = seed.find((r) => r.id === "MNG-1001")!;
+assert.equal(findDuplicate(seed, { category: "drain", lat: kod.lat + 0.001, lng: kod.lng })?.id, "MNG-1001");
+assert.equal(findDuplicate(seed, { category: "road", lat: kod.lat + 0.001, lng: kod.lng }), null, "other category is not a duplicate");
+assert.equal(findDuplicate(seed, { category: "drain", lat: kod.lat + 0.01, lng: kod.lng }), null, "1 km away is not a duplicate");
+assert.equal(findDuplicate(seed, { category: "drain", locality: "Kodialbail", lat: kod.lat + 0.004, lng: kod.lng })?.id, "MNG-1001", "same locality widens to 600 m");
+assert.equal(findDuplicate(seed, { category: "drain", lat: kod.lat + 0.004, lng: kod.lng }), null);
+// every Kodialbail drain field report lands on MNG-1001, whatever its offset
+for (let t = 0; t < 97 * 89; t += 131) assert.equal(findDuplicate(seed, { category: "drain", locality: "Kodialbail", ...evidencePoint({ locality: "Kodialbail" }, t) })?.id, "MNG-1001");
+
+// ---- 72 h SLA & escalation ----
+const crit: Report = { ...fresh, verified: true, createdAt: now };
+assert.equal(slaOf(crit, now + 10 * H).state, "ok");
+assert.equal(slaOf(crit, now + 60 * H).state, "at-risk");
+assert.equal(slaOf(crit, now + 73 * H).state, "breached");
+assert.equal(slaOf({ ...crit, severity: 2, cascade: 40, condition: 40 }, now + 99 * H).state, "none");
+const stabilized = applyPatch(crit, { status: "stabilized" }, now + 50 * H);
+assert.equal(slaOf(stabilized, now + 99 * H).state, "met", "stabilizing stops the clock");
+assert.equal(slaOf(applyPatch(stabilized, { status: "open" }, now + 99 * H), now + 99 * H).state, "breached", "reopen restarts it");
+
+const esc1 = applyAutoEscalation(crit, now + 73 * H)!;
+assert.equal(esc1.escalationLevel, 1);
+assert.equal(applyAutoEscalation(esc1, now + 80 * H), null, "no repeat escalation at same level");
+assert.equal(applyAutoEscalation(esc1, now + 97 * H)!.escalationLevel, 2, "24 h further overdue goes to Commissioner");
+assert.ok(triage(esc1, { now: now + 73 * H }).score > triage(crit, { now: now + 10 * H }).score, "breach + escalation boosts priority");
+const manual = applyPatch(crit, { escalate: "Public safety" }, now);
+assert.equal(manual.escalations![0].reason, "Public safety");
+
+// seed SLA mix is deterministic: something breached, something at risk
+const states = q.map((t) => t.sla.state);
+assert.ok(states.includes("breached") && states.includes("at-risk"));
+
+// ---- policy lenses ----
+const ranks = POLICIES.map((p) => buildQueue(seed, { weights: p.weights, equity: p.equity, now }).map((t) => t.id).join());
+assert.ok(new Set(ranks).size === 3, "each lens produces a different ranking");
+const r = lensRanks(seed, "MNG-1016", now);
+assert.ok(r.balanced > 0 && r.safety > 0 && r.equity > 0);
+
+// ---- stress test is deterministic and fast ----
+const a = generateAlerts(500, 2026, now);
+assert.deepEqual(a, generateAlerts(500, 2026, now));
 const t0 = performance.now();
-const sq = buildQueue(a, DEFAULT_WEIGHTS);
+const sq = buildQueue(a, { now });
 const cl = cluster(sq);
 const ms = performance.now() - t0;
 assert.equal(cl.reduce((s, c) => s + c.count, 0), 500);
 assert.ok(ms < 200, `500 alerts took ${ms}ms`);
 
-// commander
+// ---- commander ----
 assert.deepEqual(parseCommand("prioritize drains"), { kind: "category", category: "drain" });
 assert.deepEqual(parseCommand("focus Kodialbail"), { kind: "focus", locality: "Kodialbail" });
 assert.deepEqual(parseCommand("dispatch top critical"), { kind: "dispatch", count: 3 });
+assert.deepEqual(parseCommand("safety first"), { kind: "lens", policy: "safety" });
+assert.deepEqual(parseCommand("escalate overdue"), { kind: "escalate" });
 
-console.log(`triage ok: top=${q[0].id} (${q[0].score}), 500 alerts in ${ms.toFixed(1)}ms -> ${cl.length} clusters`);
+console.log(
+  `triage ok: top=${q[0].id} (${q[0].score}, ${q[0].sla.state}), lone citizen ${lone.score} vs verified ${confirmed.score}, ` +
+    `lens ranks MNG-1016 ${JSON.stringify(r)}, 500 alerts in ${ms.toFixed(1)}ms -> ${cl.length} clusters`,
+);

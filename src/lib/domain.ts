@@ -11,8 +11,11 @@ export const CATEGORY_LABEL: Record<Category, string> = {
   building: "Public buildings",
 };
 
-export type Status = "open" | "verified" | "dispatched" | "resolved";
-export const STATUSES: Status[] = ["open", "verified", "dispatched", "resolved"];
+export type Status = "open" | "verified" | "dispatched" | "stabilized" | "resolved" | "rejected";
+export const STATUSES: Status[] = ["open", "verified", "dispatched", "stabilized", "resolved", "rejected"];
+/** Statuses that take an item out of the active queue. */
+export const CLOSED: Status[] = ["resolved", "rejected"];
+export type RejectReason = "duplicate" | "false";
 export type Source = "citizen" | "inspection" | "sensor";
 
 export interface Locality {
@@ -20,31 +23,55 @@ export interface Locality {
   ward: number;
   lat: number;
   lng: number;
+  /** Service gap 0–100 (historic under-investment, distance from depot). Used by the Equity-First lens. */
+  gap: number;
 }
 
 // Approximate centroids, Mangaluru City Corporation area.
 export const LOCALITIES: Locality[] = [
-  { name: "Hampankatta", ward: 41, lat: 12.8698, lng: 74.843 },
-  { name: "Kodialbail", ward: 29, lat: 12.8797, lng: 74.8389 },
-  { name: "Kankanady", ward: 47, lat: 12.8724, lng: 74.8615 },
-  { name: "Pandeshwar", ward: 44, lat: 12.8606, lng: 74.8379 },
-  { name: "Lalbagh", ward: 27, lat: 12.8862, lng: 74.8406 },
-  { name: "Bejai", ward: 25, lat: 12.8857, lng: 74.8517 },
-  { name: "Kadri", ward: 31, lat: 12.8851, lng: 74.8563 },
-  { name: "Urwa", ward: 22, lat: 12.8932, lng: 74.8347 },
-  { name: "Bunder", ward: 43, lat: 12.8655, lng: 74.833 },
-  { name: "Pumpwell", ward: 49, lat: 12.865, lng: 74.858 },
-  { name: "Kottara", ward: 18, lat: 12.903, lng: 74.842 },
-  { name: "Bondel", ward: 16, lat: 12.905, lng: 74.86 },
-  { name: "Kulur", ward: 13, lat: 12.937, lng: 74.837 },
-  { name: "Padil", ward: 52, lat: 12.87, lng: 74.88 },
-  { name: "Derebail", ward: 20, lat: 12.912, lng: 74.851 },
-  { name: "Surathkal", ward: 3, lat: 13.011, lng: 74.793 },
+  { name: "Hampankatta", ward: 41, lat: 12.8698, lng: 74.843, gap: 10 },
+  { name: "Kodialbail", ward: 29, lat: 12.8797, lng: 74.8389, gap: 20 },
+  { name: "Kankanady", ward: 47, lat: 12.8724, lng: 74.8615, gap: 30 },
+  { name: "Pandeshwar", ward: 44, lat: 12.8606, lng: 74.8379, gap: 35 },
+  { name: "Lalbagh", ward: 27, lat: 12.8862, lng: 74.8406, gap: 15 },
+  { name: "Bejai", ward: 25, lat: 12.8857, lng: 74.8517, gap: 30 },
+  { name: "Kadri", ward: 31, lat: 12.8851, lng: 74.8563, gap: 25 },
+  { name: "Urwa", ward: 22, lat: 12.8932, lng: 74.8347, gap: 55 },
+  { name: "Bunder", ward: 43, lat: 12.8655, lng: 74.833, gap: 70 },
+  { name: "Pumpwell", ward: 49, lat: 12.865, lng: 74.858, gap: 40 },
+  { name: "Kottara", ward: 18, lat: 12.903, lng: 74.842, gap: 50 },
+  { name: "Bondel", ward: 16, lat: 12.905, lng: 74.86, gap: 60 },
+  { name: "Kulur", ward: 13, lat: 12.937, lng: 74.837, gap: 75 },
+  { name: "Padil", ward: 52, lat: 12.87, lng: 74.88, gap: 70 },
+  { name: "Derebail", ward: 20, lat: 12.912, lng: 74.851, gap: 55 },
+  { name: "Surathkal", ward: 3, lat: 13.011, lng: 74.793, gap: 80 },
 ];
 
 export const MAP_CENTER: [number, number] = [12.9141, 74.856];
 export const DEPOT = { name: "MCC Depot, Lalbagh", lat: 12.8862, lng: 74.8406 };
 export const TOTAL_CREWS = 14;
+
+/** Max citizen reports per reporter/device per rolling 24 h (server overrides with REPORT_DAILY_CAP). */
+export const DAILY_REPORT_CAP = 3;
+export const SLA_HOURS = 72;
+/** Escalation ladder: level 0 owns the item; each escalation moves it one rung up. */
+export const AUTHORITIES = ["Ward Engineer", "Executive Engineer", "Commissioner, MCC"] as const;
+
+export interface EscalationStep {
+  at: number;
+  level: number;
+  reason: string;
+  auto: boolean;
+}
+
+export interface Reporter {
+  id: string;
+  /** Evidence weight: 1.0 = standard; rises with verified/corroborated reports, falls when flagged. */
+  trust: number;
+  submissions: number[];
+  verified: number;
+  flagged: number;
+}
 
 export function locality(name: string): Locality {
   return LOCALITIES.find((l) => l.name === name) ?? LOCALITIES[0];
@@ -74,6 +101,16 @@ export interface Report {
   source: Source;
   note: string;
   createdAt: number;
+  /** Reporter/device IDs behind this item (first = original reporter). Empty for sensor/inspection/legacy. */
+  reporterIds?: string[];
+  /** Original reporter's trust at last update; drives evidence weight. */
+  reporterTrust?: number;
+  rejectedAs?: RejectReason;
+  /** Escalation level index into AUTHORITIES, plus the audit trail. */
+  escalationLevel?: number;
+  escalations?: EscalationStep[];
+  /** When the item was stabilized/resolved; stops the SLA clock. */
+  slaStoppedAt?: number;
   /** Client send time for field submissions, used to show end-to-end latency. */
   sentAt?: number;
   receivedAt?: number;
@@ -107,9 +144,15 @@ const SEED: Seed[] = [
   ["drain", "Urwa", "Coastal outfall silted", 58, 35, 74, 3, 2, false, "inspection", "Pre-monsoon desilting overdue."],
 ];
 
-const T0 = Date.UTC(2026, 11, 4, 3, 30); // fixed epoch so seed data is deterministic
+/** Fixed epoch: initial render anchor, so server HTML and client hydration match. */
+export const T0 = Date.UTC(2026, 11, 4, 3, 30);
 
-export function seedReports(): Report[] {
+// Age of each seed item in hours relative to the anchor, so SLA states look the same whenever the demo runs.
+// 1001 breached (escalated), 1014 breached 24 h+ (Commissioner), 1016/1003 at risk.
+const AGE_H = [78, 30, 54, 20, 40, 26, 12, 9, 6, 33, 18, 22, 4, 98, 15, 60, 3, 8, 14, 5, 36, 2];
+
+/** Seed data with ages relative to `anchor` (server: boot time; client: T0 until the live snapshot arrives). */
+export function seedReports(anchor = T0): Report[] {
   return SEED.map(([category, loc, title, condition, usage, cascade, severity, evidenceCount, verified, source, note], i) => {
     const l = locality(loc);
     // deterministic small offset so co-located reports don't stack
@@ -130,7 +173,7 @@ export function seedReports(): Report[] {
       source,
       status: verified ? "verified" : "open",
       note,
-      createdAt: T0 - i * 17 * 60_000,
+      createdAt: anchor - AGE_H[i] * 3_600_000,
     };
   });
 }

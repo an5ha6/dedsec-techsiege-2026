@@ -1,12 +1,12 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { Activity, FileText, Radio, Smartphone, Terminal, Zap } from "lucide-react";
-import { CATEGORY_LABEL, TOTAL_CREWS, locality, type Category, type Report, type Status } from "@/lib/domain";
-import { buildQueue, cluster, DEFAULT_WEIGHTS, FACTOR_LABEL, generateAlerts, median, parseCommand, type Weights } from "@/lib/triage";
+import { CATEGORY_LABEL, CLOSED, TOTAL_CREWS, locality, type Category, type Report } from "@/lib/domain";
+import { applyPatch, buildQueue, cluster, DEFAULT_WEIGHTS, FACTOR_LABEL, generateAlerts, lensRanks, median, parseCommand, POLICIES, type Patch, type PolicyId, type Weights } from "@/lib/triage";
 import { patchReport, useReports } from "@/lib/use-reports";
 import { cn } from "@/lib/utils";
 import { TacticalMap, type Tiles } from "./tactical-map";
-import { TriageDrawer } from "./triage-drawer";
+import { TriageDrawer, type LensId } from "./triage-drawer";
 import { Declarations } from "./declarations";
 
 interface Sim {
@@ -16,15 +16,17 @@ interface Sim {
 }
 
 export function CommandCenter() {
-  const { reports, setReports, link, last } = useReports();
-  const [weights, setWeights] = useState<Weights>(DEFAULT_WEIGHTS);
+  const { reports, setReports, link, last, now } = useReports();
+  const [weights, setWeightsRaw] = useState<Weights>(DEFAULT_WEIGHTS);
+  const [lens, setLensId] = useState<LensId>("balanced");
+  const [equity, setEquity] = useState(0);
   const [category, setCategory] = useState<Category | null>(null);
   const [loc, setLoc] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [focus, setFocus] = useState<{ lat: number; lng: number; zoom: number; nonce: number } | null>(null);
   const [sim, setSim] = useState<Sim | null>(null);
   const [cmd, setCmd] = useState("");
-  const [reply, setReply] = useState("Try: prioritize drains · focus Kodialbail · dispatch top critical");
+  const [reply, setReply] = useState("Try: prioritize drains · focus Kodialbail · dispatch top critical · safety first · escalate overdue");
   const [tiles, setTiles] = useState<Tiles>("loading");
   const [lan, setLan] = useState<string>("");
   const [decl, setDecl] = useState(false);
@@ -48,27 +50,43 @@ export function CommandCenter() {
     if (last) setSelectedId(last.report.id);
   }
 
+  function setLens(id: PolicyId) {
+    const p = POLICIES.find((x) => x.id === id)!;
+    setLensId(id);
+    setWeightsRaw(p.weights);
+    setEquity(p.equity);
+  }
+  function setWeights(w: Weights) {
+    setWeightsRaw(w);
+    setLensId("custom");
+  }
+
   const allReports = useMemo(() => (sim ? [...reports, ...sim.reports] : reports), [reports, sim]);
-  const fullQueue = useMemo(() => buildQueue(allReports, weights), [allReports, weights]);
+  const fullQueue = useMemo(() => buildQueue(allReports, { weights, equity, now }), [allReports, weights, equity, now]);
   const queue = useMemo(
     () => fullQueue.filter((t) => (!category || t.category === category) && (!loc || t.locality === loc)),
     [fullQueue, category, loc],
   );
   const clusters = useMemo(() => (sim ? cluster(fullQueue) : []), [sim, fullQueue]);
   const selected = queue.find((t) => t.id === selectedId) ?? queue[0] ?? null;
+  const ranks = useMemo(() => (selected ? lensRanks(allReports, selected.id, now) : null), [allReports, selected?.id, now]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const active = fullQueue.filter((t) => t.status !== "resolved");
+  const active = fullQueue.filter((t) => !CLOSED.includes(t.status));
+  const breached = active.filter((t) => t.sla.state === "breached").length;
+  const atRisk = active.filter((t) => t.sla.state === "at-risk").length;
   const p50 = median(active.map((t) => t.etaMin));
-  const health = Math.round(100 - allReports.reduce((s, r) => s + (r.status === "resolved" ? 10 : r.condition), 0) / Math.max(allReports.length, 1));
+  const real = allReports.filter((r) => r.status !== "rejected");
+  const health = Math.round(100 - real.reduce((s, r) => s + (r.status === "resolved" ? 10 : r.condition), 0) / Math.max(real.length, 1));
   const crews = Math.min(TOTAL_CREWS, fullQueue.filter((t) => t.status === "dispatched").length);
   const critical = active.filter((t) => t.band === "critical").length;
 
-  function act(id: string, status: Status) {
+  function act(id: string, p: Patch) {
     // optimistic local update keeps the demo working if the server link drops
-    const patch = (r: Report) => (r.id === id ? { ...r, status, verified: r.verified || status === "verified" } : r);
+    const at = Date.now();
+    const patch = (r: Report) => (r.id === id ? applyPatch(r, p, at) : r);
     if (id.startsWith("SIM-")) return setSim((s) => s && { ...s, reports: s.reports.map(patch) });
     setReports((rs) => rs.map(patch));
-    patchReport({ id, status });
+    patchReport({ id, ...p });
   }
 
   function select(id: string) {
@@ -84,8 +102,8 @@ export function CommandCenter() {
       return;
     }
     const t0 = performance.now();
-    const alerts = generateAlerts(500);
-    const q = buildQueue([...reports, ...alerts], weights);
+    const alerts = generateAlerts(500, 2026, now);
+    const q = buildQueue([...reports, ...alerts], { weights, equity, now });
     const cl = cluster(q);
     const ms = performance.now() - t0;
     setSim({ reports: alerts, ms, clusters: cl.length });
@@ -99,7 +117,7 @@ export function CommandCenter() {
     if (c.kind === "category") {
       setCategory(c.category);
       setLoc(null);
-      const top = fullQueue.find((t) => t.category === c.category && t.status !== "resolved");
+      const top = fullQueue.find((t) => t.category === c.category && !CLOSED.includes(t.status));
       setReply(`Queue filtered to ${CATEGORY_LABEL[c.category]}. Top: ${top ? `${top.id} (${top.score}) ${top.locality}` : "none"}.`);
       if (top) select(top.id);
     } else if (c.kind === "focus") {
@@ -107,24 +125,32 @@ export function CommandCenter() {
       setLoc(l.name);
       setCategory(null);
       setFocus({ lat: l.lat, lng: l.lng, zoom: 15, nonce: Date.now() });
-      const n = fullQueue.filter((t) => t.locality === l.name && t.status !== "resolved").length;
+      const n = fullQueue.filter((t) => t.locality === l.name && !CLOSED.includes(t.status)).length;
       setReply(`Focused ${l.name} (ward ${l.ward}): ${n} open case${n === 1 ? "" : "s"}.`);
     } else if (c.kind === "dispatch") {
       const pool = queue.filter((t) => t.dispatchReady && (t.status === "open" || t.status === "verified"));
       const crit = pool.filter((t) => t.band === "critical");
       const picks = (crit.length ? crit : pool).slice(0, Math.min(c.count, TOTAL_CREWS - crews));
-      picks.forEach((t) => act(t.id, "dispatched"));
+      picks.forEach((t) => act(t.id, { status: "dispatched" }));
       setReply(picks.length ? `Dispatched ${picks.length} crew${picks.length > 1 ? "s" : ""}: ${picks.map((t) => t.id).join(", ")}.` : "No dispatch-ready items (or all crews busy).");
     } else if (c.kind === "weight") {
       setWeights({ ...weights, [c.factor]: 60 });
       setReply(`Re-ranked with ${FACTOR_LABEL[c.factor]} weighted up.`);
+    } else if (c.kind === "lens") {
+      setLens(c.policy);
+      const p = POLICIES.find((x) => x.id === c.policy)!;
+      setReply(`Policy lens: ${p.label}. ${p.blurb}.`);
+    } else if (c.kind === "escalate") {
+      const due = active.filter((t) => (t.sla.state === "at-risk" || t.sla.state === "breached") && (t.escalationLevel ?? 0) < 2 && !t.id.startsWith("SIM-"));
+      due.forEach((t) => act(t.id, { escalate: t.sla.state === "breached" ? "Commander: 72 h SLA breached" : "Commander: SLA at risk, escalate before breach" }));
+      setReply(due.length ? `Escalated ${due.length}: ${due.map((t) => t.id).join(", ")}.` : "Nothing at risk or breached.");
     } else if (c.kind === "reset") {
       setCategory(null);
       setLoc(null);
-      setWeights(DEFAULT_WEIGHTS);
+      setLens("balanced");
       setFocus({ lat: 12.9141, lng: 74.856, zoom: 13, nonce: Date.now() });
       setReply("Filters and weights reset.");
-    } else setReply("Unknown command. Try: prioritize drains · focus Kodialbail · dispatch top critical · reset");
+    } else setReply("Unknown command. Try: prioritize drains · focus Kodialbail · dispatch top critical · safety first · escalate overdue · reset");
     setCmd("");
   }
 
@@ -184,11 +210,11 @@ export function CommandCenter() {
           {last && (
             <div key={last.report.id} className="pointer-events-none absolute top-3 left-3 z-[500] border border-amber-500/50 bg-[#07080A]/90 px-3 py-2 font-mono text-[11px]">
               <div className="flex items-center gap-1.5 tracking-widest text-amber-400">
-                <Radio className="size-3" /> FIELD EVIDENCE RECEIVED
+                <Radio className="size-3" /> {last.corroborated ? "CORROBORATION MERGED" : "FIELD EVIDENCE RECEIVED"}
                 {last.latencyMs !== null && <span className="text-zinc-100 tabular-nums">· {last.latencyMs} ms</span>}
               </div>
               <div className="text-zinc-300">
-                {last.report.id} · {last.report.locality} · {CATEGORY_LABEL[last.report.category]} · sev {last.report.severity}
+                {last.report.id} · {last.report.locality} · {CATEGORY_LABEL[last.report.category]} · {last.corroborated ? `${last.report.evidenceCount} reports now` : `sev ${last.report.severity}`}
               </div>
             </div>
           )}
@@ -207,6 +233,10 @@ export function CommandCenter() {
           onSelect={select}
           weights={weights}
           setWeights={setWeights}
+          lens={lens}
+          setLens={setLens}
+          ranks={ranks}
+          now={now}
           filterLabel={filterLabel}
           clearFilter={() => {
             setCategory(null);
@@ -217,8 +247,9 @@ export function CommandCenter() {
       </main>
 
       {/* Telemetry strip */}
-      <footer className="grid h-[68px] shrink-0 grid-cols-6 border-t border-white/10 font-mono">
+      <footer className="grid h-[68px] shrink-0 grid-cols-7 border-t border-white/10 font-mono">
         <Metric label="ACTIVE CASES" value={active.length} sub={`${critical} critical`} accent={critical ? "crimson" : undefined} />
+        <Metric label="72 H CRITICAL SLA" value={`${breached} breached`} sub={`${atRisk} at risk · auto-escalated`} accent={breached ? "crimson" : atRisk ? "amber" : undefined} />
         <Metric label="P50 CREW RESPONSE" value={`${p50} min`} sub={last?.latencyMs != null ? `evidence ingest ${last.latencyMs} ms` : "median ETA, open queue"} />
         <Metric label="INFRA HEALTH INDEX" value={`${health}/100`} sub="100 − mean condition deficit" accent={health < 45 ? "crimson" : health < 60 ? "amber" : undefined} />
         <Metric label="CREWS DEPLOYED" value={`${crews}/${TOTAL_CREWS}`} sub={`${TOTAL_CREWS - crews} available`} accent={crews ? "amber" : undefined} />

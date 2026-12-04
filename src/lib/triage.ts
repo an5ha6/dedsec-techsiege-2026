@@ -1,12 +1,18 @@
 // Explainable priority engine. Pure functions only, so client and server score identically.
 import {
+  AUTHORITIES,
   CATEGORIES,
+  CLOSED,
   DEPOT,
   LOCALITIES,
+  SLA_HOURS,
+  T0,
   locality,
   type Category,
+  type RejectReason,
   type Report,
   type Source,
+  type Status,
 } from "./domain";
 
 export const FACTORS = ["condition", "usage", "cascade", "evidence"] as const;
@@ -22,20 +28,69 @@ export const FACTOR_LABEL: Record<Factor, string> = {
 
 export const DEFAULT_WEIGHTS: Weights = { condition: 35, usage: 25, cascade: 25, evidence: 15 };
 
+// ---- Policy lenses: named weightings so trade-offs are explicit, not hidden in the code ----
+
+export type PolicyId = "balanced" | "safety" | "equity";
+export interface Policy {
+  id: PolicyId;
+  label: string;
+  blurb: string;
+  weights: Weights;
+  /** Max bonus points for wards with a high service gap. */
+  equity: number;
+}
+export const POLICIES: Policy[] = [
+  { id: "balanced", label: "Balanced", blurb: "Default weights across all four factors", weights: DEFAULT_WEIGHTS, equity: 0 },
+  { id: "safety", label: "Safety-First", blurb: "Cascading risk dominates; traffic matters less", weights: { condition: 30, usage: 15, cascade: 45, evidence: 10 }, equity: 0 },
+  { id: "equity", label: "Equity-First", blurb: "Down-weights traffic (favours centre); boosts under-served wards", weights: { condition: 35, usage: 10, cascade: 25, evidence: 15 }, equity: 15 },
+];
+
+export interface ScoreCtx {
+  weights: Weights;
+  /** Equity lens bonus (0 = off). */
+  equity: number;
+  /** Clock for SLA maths. Passed in so scoring stays deterministic. */
+  now: number;
+}
+
 export type Band = "critical" | "high" | "medium" | "low";
+export type SlaState = "none" | "ok" | "at-risk" | "breached" | "met" | "missed";
+
+export interface Sla {
+  applies: boolean;
+  deadline: number;
+  remainingMs: number;
+  state: SlaState;
+}
+
+export interface Flag {
+  tone: "good" | "warn" | "bad";
+  text: string;
+}
 
 export interface Triaged extends Report {
   score: number;
+  /** Weighted factor sum before adjustments. */
+  raw: number;
   band: Band;
-  /** Points each factor contributes to the score; sums to `score` (±rounding). */
+  /** Points each factor contributes; breakdown + adjustments = score (±rounding, clamped 0–100). */
   breakdown: Record<Factor, number>;
+  adjustments: { label: string; pts: number }[];
   factors: Record<Factor, number>;
+  confidence: number;
+  trust: number;
+  trustLabel: string;
+  flags: Flag[];
+  sla: Sla;
+  authority: string;
   costInr: number;
   effortHours: number;
   etaMin: number;
   dispatchReady: boolean;
   reasons: string[];
 }
+
+const H = 3_600_000;
 
 /** Corroboration: severity, number of independent reports, photo, verification. */
 export function evidenceScore(r: Pick<Report, "severity" | "evidenceCount" | "photo" | "verified" | "source">): number {
@@ -48,6 +103,139 @@ export function evidenceScore(r: Pick<Report, "severity" | "evidenceCount" | "ph
   return clamp(Math.round(s));
 }
 
+// ---- Reporter trust & intake hygiene ----
+
+export type TrustEvent = "verified" | "corroborated" | RejectReason;
+const TRUST_DELTA: Record<TrustEvent, number> = { verified: 0.1, corroborated: 0.05, duplicate: -0.2, false: -0.35 };
+
+export function adjustTrust(trust: number, e: TrustEvent): number {
+  return Math.round(Math.min(1.5, Math.max(0.2, trust + TRUST_DELTA[e])) * 100) / 100;
+}
+
+export function trustLabel(t: number): string {
+  return t >= 1.2 ? "Trusted" : t >= 0.8 ? "Standard" : t >= 0.5 ? "Probation" : "Restricted";
+}
+
+const trustOf = (r: Report) => r.reporterTrust ?? 1;
+
+export interface Quota {
+  cap: number;
+  used: number;
+  remaining: number;
+  /** When the oldest counted report drops out of the 24 h window. */
+  resetAt: number | null;
+}
+
+/** Rolling 24 h cap per reporter/device. */
+export function quotaStatus(submissions: number[], now: number, cap: number): Quota {
+  const recent = submissions.filter((t) => t > now - 24 * H);
+  return { cap, used: recent.length, remaining: Math.max(0, cap - recent.length), resetAt: recent.length ? Math.min(...recent) + 24 * H : null };
+}
+
+/**
+ * Nearest active report of the same category within `radiusM` (doubled inside the same locality, since
+ * field reports are placed at the locality centroid): new evidence there corroborates instead of duplicating.
+ */
+export function findDuplicate(reports: Report[], c: Pick<Report, "category" | "lat" | "lng"> & { locality?: string }, radiusM = 300): Report | null {
+  let best: Report | null = null;
+  let bestD = Infinity;
+  for (const r of reports) {
+    if (r.category !== c.category || CLOSED.includes(r.status)) continue;
+    const d = haversineKm(r.lat, r.lng, c.lat, c.lng);
+    const limit = (r.locality === c.locality ? 2 * radiusM : radiusM) / 1000;
+    if (d <= limit && d < bestD) {
+      best = r;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+/** 0–1 confidence that the report reflects a real, correctly sized problem. */
+export function confidence(r: Report): number {
+  if (r.status === "rejected") return 0;
+  if (r.verified) return 1;
+  if (r.source !== "citizen") return 0.9;
+  const corroborations = Math.min(Math.max(r.evidenceCount - 1, 0), 4);
+  return Math.round(Math.min(1, (0.45 + 0.12 * corroborations) * Math.min(trustOf(r), 1.2)) * 100) / 100;
+}
+
+// ---- 72 h SLA & escalation ----
+
+/** Critical-class incidents carry the 72 h resolution SLA. */
+export function slaApplies(r: Report): boolean {
+  return r.severity >= 4 || r.cascade >= 75 || r.condition >= 80;
+}
+
+export function slaOf(r: Report, now: number): Sla {
+  const deadline = r.createdAt + SLA_HOURS * H;
+  const applies = slaApplies(r) && r.status !== "rejected";
+  if (!applies) return { applies, deadline, remainingMs: 0, state: "none" };
+  if (r.slaStoppedAt) return { applies, deadline, remainingMs: deadline - r.slaStoppedAt, state: r.slaStoppedAt <= deadline ? "met" : "missed" };
+  const remainingMs = deadline - now;
+  return { applies, deadline, remainingMs, state: remainingMs < 0 ? "breached" : remainingMs < 24 * H ? "at-risk" : "ok" };
+}
+
+/** Breach escalates one rung (Executive Engineer); 24 h further overdue goes to the Commissioner. */
+export function autoEscalation(r: Report, now: number): { level: number; reason: string } | null {
+  const sla = slaOf(r, now);
+  if (sla.state !== "breached") return null;
+  const target = -sla.remainingMs >= 24 * H ? 2 : 1;
+  if ((r.escalationLevel ?? 0) >= target) return null;
+  return {
+    level: target,
+    reason: target === 2 ? "Auto: 72 h SLA overdue by 24 h+, still open" : "Auto: 72 h critical SLA breached",
+  };
+}
+
+export function formatSla(s: Sla): string {
+  const h = Math.abs(s.remainingMs) / H;
+  const t = h >= 24 ? `${Math.floor(h / 24)}d ${Math.floor(h % 24)}h` : `${Math.floor(h)}h ${Math.floor((h % 1) * 60)}m`;
+  return {
+    none: "No SLA",
+    ok: `${t} left`,
+    "at-risk": `AT RISK · ${t} left`,
+    breached: `SLA BREACHED — ESCALATED · ${t} over`,
+    met: "SLA met",
+    missed: "SLA missed",
+  }[s.state];
+}
+
+export interface Patch {
+  status?: Status;
+  flag?: RejectReason;
+  escalate?: string;
+}
+
+/** Status / flag / escalation transition. Shared by the server store and optimistic client updates. */
+export function applyPatch(r: Report, p: Patch, now: number): Report {
+  const next: Report = { ...r };
+  if (p.flag) {
+    next.status = "rejected";
+    next.rejectedAs = p.flag;
+  } else if (p.status) {
+    next.status = p.status;
+    if (p.status === "verified") next.verified = true;
+    if (p.status === "stabilized" || p.status === "resolved") next.slaStoppedAt ??= now;
+    else next.slaStoppedAt = undefined; // reopened: the clock runs again
+    if (p.status !== "rejected") next.rejectedAs = undefined;
+  }
+  if (p.escalate !== undefined) {
+    const level = Math.min((r.escalationLevel ?? 0) + 1, AUTHORITIES.length - 1);
+    next.escalationLevel = level;
+    next.escalations = [...(r.escalations ?? []), { at: now, level, reason: p.escalate.slice(0, 140) || "Manual escalation", auto: false }];
+  }
+  return next;
+}
+
+/** Record an automatic escalation if the SLA requires one. */
+export function applyAutoEscalation(r: Report, now: number): Report | null {
+  const a = autoEscalation(r, now);
+  return a && { ...r, escalationLevel: a.level, escalations: [...(r.escalations ?? []), { at: now, level: a.level, reason: a.reason, auto: true }] };
+}
+
+// ---- Scoring ----
+
 const COST_BASE: Record<Category, number> = { road: 85_000, drain: 120_000, water: 65_000, lighting: 18_000, building: 150_000 };
 const EFFORT_BASE: Record<Category, number> = { road: 6, drain: 10, water: 8, lighting: 2, building: 16 };
 
@@ -55,12 +243,16 @@ export function bandOf(score: number): Band {
   return score >= 75 ? "critical" : score >= 58 ? "high" : score >= 40 ? "medium" : "low";
 }
 
-export function triage(r: Report, w: Weights = DEFAULT_WEIGHTS): Triaged {
+export function triage(r: Report, ctx: Partial<ScoreCtx> = {}): Triaged {
+  const w = ctx.weights ?? DEFAULT_WEIGHTS;
+  const now = ctx.now ?? r.createdAt;
+  const trust = trustOf(r);
   const factors: Record<Factor, number> = {
     condition: r.condition,
     usage: r.usage,
     cascade: r.cascade,
-    evidence: evidenceScore(r),
+    // reporter trust scales how much citizen evidence counts
+    evidence: clamp(Math.round(evidenceScore(r) * (r.source === "citizen" ? trust : 1))),
   };
   const total = FACTORS.reduce((s, f) => s + Math.max(0, w[f]), 0) || 1;
   const breakdown = {} as Record<Factor, number>;
@@ -70,25 +262,55 @@ export function triage(r: Report, w: Weights = DEFAULT_WEIGHTS): Triaged {
     breakdown[f] = Math.round(pts * 10) / 10;
     raw += pts;
   }
-  const score = Math.round(raw);
+
+  const conf = confidence(r);
+  const sla = slaOf(r, now);
+  const level = r.escalationLevel ?? 0;
+  const gap = locality(r.locality).gap;
+  const adjustments: { label: string; pts: number }[] = [];
+  // Anti-gaming: unconfirmed reports cannot ride self-reported severity to the top.
+  if (conf < 1) adjustments.push({ label: `Source confidence ${Math.round(conf * 100)}%`, pts: -raw * (1 - conf) * 0.4 });
+  if (level > 0) adjustments.push({ label: `Escalated to ${AUTHORITIES[level]}`, pts: level * 6 });
+  if (sla.state === "breached") adjustments.push({ label: "72 h SLA breached", pts: 8 });
+  else if (sla.state === "at-risk") adjustments.push({ label: "72 h SLA at risk", pts: 4 });
+  if (ctx.equity) adjustments.push({ label: `Ward service gap ${gap}/100`, pts: (ctx.equity * gap) / 100 });
+  for (const a of adjustments) a.pts = Math.round(a.pts * 10) / 10;
+
+  const score = clamp(Math.round(raw + adjustments.reduce((s, a) => s + a.pts, 0)));
   const scale = 0.5 + r.condition / 66; // worse condition = bigger job
   const distKm = haversineKm(DEPOT.lat, DEPOT.lng, r.lat, r.lng);
-  const dispatchReady = r.verified || r.evidenceCount >= 3 || r.source !== "citizen";
+  const dispatchReady = r.status !== "rejected" && (r.verified || r.evidenceCount >= 3 || r.source !== "citizen");
+
+  const flags: Flag[] = [];
+  if (r.status === "rejected") flags.push({ tone: "bad", text: `Flagged ${r.rejectedAs === "false" ? "false/malicious" : "duplicate"}, excluded from queue` });
+  if (r.source === "citizen" && !r.verified && r.evidenceCount <= 1) flags.push({ tone: "warn", text: "Single uncorroborated report" });
+  if (r.source === "citizen" && trust < 0.8) flags.push({ tone: "bad", text: `Low-trust reporter (${trust.toFixed(2)}× weight)` });
+  if ((r.reporterIds?.length ?? 0) > 1) flags.push({ tone: "good", text: `${r.reporterIds!.length} distinct reporters corroborate` });
+  else if (r.evidenceCount >= 3) flags.push({ tone: "good", text: `Corroborated by ${r.evidenceCount} reports` });
+  if (r.verified) flags.push({ tone: "good", text: "Field-verified by crew" });
+  if (r.source !== "citizen") flags.push({ tone: "good", text: `${r.source === "sensor" ? "Sensor telemetry" : "Engineer inspection"} source` });
 
   const reasons: string[] = [];
   const top = [...FACTORS].sort((a, b) => breakdown[b] - breakdown[a]);
-  reasons.push(`${FACTOR_LABEL[top[0]]} drives ${Math.round((breakdown[top[0]] / Math.max(raw, 1)) * 100)}% of score`);
+  reasons.push(`${FACTOR_LABEL[top[0]]} drives ${Math.round((breakdown[top[0]] / Math.max(raw, 1)) * 100)}% of base score`);
   if (r.cascade >= 75) reasons.push("Failure cascades to critical services");
   if (r.usage >= 85) reasons.push("High-load corridor");
-  if (r.evidenceCount >= 10) reasons.push(`${r.evidenceCount} independent citizen reports`);
-  if (!dispatchReady) reasons.push("Needs 1 more corroboration or field verification");
+  if (!dispatchReady && r.status !== "rejected") reasons.push("Needs 1 more corroboration or field verification");
 
   return {
     ...r,
     score,
+    raw: Math.round(raw * 10) / 10,
     band: bandOf(score),
     breakdown,
+    adjustments,
     factors,
+    confidence: conf,
+    trust,
+    trustLabel: trustLabel(trust),
+    flags,
+    sla,
+    authority: AUTHORITIES[Math.min(level, AUTHORITIES.length - 1)],
     costInr: Math.round((COST_BASE[r.category] * scale) / 500) * 500,
     effortHours: Math.round(EFFORT_BASE[r.category] * scale * 10) / 10,
     etaMin: Math.round(12 + (distKm / 22) * 60), // 12 min mobilisation + 22 km/h city average
@@ -97,17 +319,24 @@ export function triage(r: Report, w: Weights = DEFAULT_WEIGHTS): Triaged {
   };
 }
 
-/** Maintenance queue: open work first, then score, then dispatch readiness, then ETA. */
-export function buildQueue(reports: Report[], w: Weights = DEFAULT_WEIGHTS): Triaged[] {
+/** Maintenance queue: active work first, then score, then dispatch readiness, then ETA. */
+export function buildQueue(reports: Report[], ctx: Partial<ScoreCtx> = {}): Triaged[] {
   return reports
-    .map((r) => triage(r, w))
+    .map((r) => triage(r, ctx))
     .sort(
       (a, b) =>
-        Number(a.status === "resolved") - Number(b.status === "resolved") ||
+        Number(CLOSED.includes(a.status)) - Number(CLOSED.includes(b.status)) ||
         b.score - a.score ||
         Number(b.dispatchReady) - Number(a.dispatchReady) ||
         a.etaMin - b.etaMin,
     );
+}
+
+/** Rank of one item under every policy lens, so the trade-off is visible. */
+export function lensRanks(reports: Report[], id: string, now: number): Record<PolicyId, number> {
+  const out = {} as Record<PolicyId, number>;
+  for (const p of POLICIES) out[p.id] = buildQueue(reports, { weights: p.weights, equity: p.equity, now }).findIndex((t) => t.id === id) + 1;
+  return out;
 }
 
 export interface Cluster {
@@ -148,11 +377,11 @@ export function mulberry32(seed: number) {
   };
 }
 
-export function generateAlerts(n: number, seed = 2026): Report[] {
+/** Deterministic alerts aged up to 80 h before `anchor`, so some land in each SLA state. */
+export function generateAlerts(n: number, seed = 2026, anchor = T0): Report[] {
   const rnd = mulberry32(seed);
   const pick = <T,>(a: readonly T[]) => a[Math.floor(rnd() * a.length)];
   const sources: Source[] = ["citizen", "citizen", "citizen", "sensor", "inspection"];
-  const now = Date.UTC(2026, 11, 4, 4, 0);
   return Array.from({ length: n }, (_, i) => {
     const l = pick(LOCALITIES);
     const category = pick(CATEGORIES);
@@ -173,7 +402,7 @@ export function generateAlerts(n: number, seed = 2026): Report[] {
       source: pick(sources),
       status: "open",
       note: "Stress-test alert",
-      createdAt: now - Math.floor(rnd() * 3_600_000),
+      createdAt: anchor - Math.floor(rnd() * 80 * H),
     };
   });
 }
@@ -191,10 +420,17 @@ export interface EvidenceInput {
   note: string;
   photo?: string;
   sentAt?: number;
+  reporterId: string;
 }
 
-/** Field evidence becomes a scored report: factors are estimated until an inspector confirms. */
-export function reportFromEvidence(e: EvidenceInput, id: string, now: number): Report {
+/** Placement of a field report: locality centroid plus a small deterministic offset. */
+export function evidencePoint(e: Pick<EvidenceInput, "locality">, now: number) {
+  const l = locality(e.locality);
+  return { lat: l.lat + ((now % 97) / 97 - 0.5) * 0.003, lng: l.lng + ((now % 89) / 89 - 0.5) * 0.003 };
+}
+
+/** Field evidence becomes a scored report: condition is a capped estimate until an inspector confirms. */
+export function reportFromEvidence(e: EvidenceInput, id: string, now: number, trust = 1): Report {
   const l = locality(e.locality);
   const sev = Math.min(5, Math.max(1, Math.round(e.severity)));
   return {
@@ -202,9 +438,8 @@ export function reportFromEvidence(e: EvidenceInput, id: string, now: number): R
     title: `${e.category[0].toUpperCase()}${e.category.slice(1)} issue reported in ${l.name}`,
     category: e.category,
     locality: l.name,
-    lat: l.lat + (((now % 97) / 97) - 0.5) * 0.003,
-    lng: l.lng + (((now % 89) / 89) - 0.5) * 0.003,
-    condition: 20 + sev * 15,
+    ...evidencePoint(e, now),
+    condition: 30 + sev * 8, // self-reported severity alone caps at 70
     usage: LOAD[l.name] ?? 50,
     cascade: CASCADE_BASE[e.category],
     severity: sev,
@@ -217,6 +452,8 @@ export function reportFromEvidence(e: EvidenceInput, id: string, now: number): R
     createdAt: now,
     sentAt: e.sentAt,
     receivedAt: now,
+    reporterIds: [e.reporterId],
+    reporterTrust: trust,
   };
 }
 
@@ -227,12 +464,18 @@ export type Command =
   | { kind: "focus"; locality: string }
   | { kind: "dispatch"; count: number }
   | { kind: "weight"; factor: Factor }
+  | { kind: "lens"; policy: PolicyId }
+  | { kind: "escalate" }
   | { kind: "reset" }
   | { kind: "unknown" };
 
 export function parseCommand(input: string): Command {
   const t = input.toLowerCase().trim();
   if (/^(reset|clear|show all)/.test(t)) return { kind: "reset" };
+  if (/safety/.test(t)) return { kind: "lens", policy: "safety" };
+  if (/equity|fair|underserved/.test(t)) return { kind: "lens", policy: "equity" };
+  if (/balanced/.test(t)) return { kind: "lens", policy: "balanced" };
+  if (/escalat|overdue|breach/.test(t)) return { kind: "escalate" };
   const loc = LOCALITIES.find((l) => t.includes(l.name.toLowerCase()));
   if (/\bdispatch\b/.test(t)) {
     const n = Number(t.match(/\d+/)?.[0] ?? (/(top|all) critical/.test(t) ? 3 : 1));

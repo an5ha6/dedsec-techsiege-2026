@@ -28,12 +28,27 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
     ],
   },
   {
+    title: "Intake hygiene & accountability",
+    rows: [
+      ["Daily cap", "3 reports per reporter/device per rolling 24 h (REPORT_DAILY_CAP); 429 with reset time on /field"],
+      ["Duplicates", "Same-category report within 300 m of an open item merges as corroboration; same device re-reporting is refused"],
+      ["Reporter trust", "Starts 1.00×; +0.10 verified, +0.05 corroborated, −0.20 duplicate, −0.35 false; bounded 0.20–1.50"],
+      ["Confidence", "Unverified single citizen reports lose up to 40% of base score; self-reported severity caps condition at 70"],
+      ["72 h SLA", "Critical class (severity ≥ 4, cascade ≥ 75 or condition ≥ 80); at risk < 24 h left; stabilized/resolved stops the clock"],
+      ["Escalation", "Breach auto-escalates Ward Engineer → Executive Engineer; +24 h → Commissioner; +6 pts per level, +8 while breached; reasons logged"],
+      ["Policy lenses", "Balanced, Safety-First (cascade 45%), Equity-First (traffic 12%, ward service-gap bonus up to +15)"],
+    ],
+  },
+  {
     title: "Known limitations",
     rows: [
       ["Persistence", "In-memory only; restarting the server resets to seed data"],
       ["Factor inputs", "Field reports use estimated condition/usage until an inspector verifies"],
       ["Costs & ETAs", "Heuristic rates and a 22 km/h city average from one depot, not live routing"],
       ["Auth", "No login; /field is open on the LAN for the demo"],
+      ["Reporter identity", "Device ID lives in browser storage, so clearing it resets quota and trust; production needs OTP-verified phone numbers"],
+      ["SLA clock", "Server wall clock; seed ages are relative to server start so SLA states repeat on every demo"],
+      ["Ward service gap", "Illustrative 0–100 values per locality, not an official index"],
     ],
   },
   {

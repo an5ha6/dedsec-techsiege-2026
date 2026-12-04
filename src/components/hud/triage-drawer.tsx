@@ -1,7 +1,8 @@
 "use client";
-import { CheckCircle2, CircleDot, Truck, Users, Wrench, X } from "lucide-react";
-import { CATEGORY_LABEL } from "@/lib/domain";
-import { FACTOR_LABEL, FACTORS, inr, type Factor, type Triaged, type Weights } from "@/lib/triage";
+import { useState } from "react";
+import { ArrowUpCircle, CheckCircle2, CircleDot, Copy, ShieldAlert, ShieldCheck, ShieldHalf, Truck, Wrench, X, Construction } from "lucide-react";
+import { AUTHORITIES, CATEGORY_LABEL, CLOSED } from "@/lib/domain";
+import { FACTOR_LABEL, FACTORS, POLICIES, formatSla, inr, type Factor, type Patch, type PolicyId, type Sla, type Triaged, type Weights } from "@/lib/triage";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
 import { BAND_COLOR } from "./tactical-map";
@@ -11,6 +12,15 @@ export const FACTOR_COLOR: Record<Factor, string> = {
   usage: "#F59E0B",
   cascade: "#e5e7eb",
   evidence: "#6b7280",
+};
+
+const SLA_TONE: Record<Sla["state"], string> = {
+  none: "text-zinc-500",
+  ok: "text-emerald-400",
+  "at-risk": "text-amber-400",
+  breached: "text-red-400",
+  met: "text-emerald-400",
+  missed: "text-red-400",
 };
 
 export function BreakdownBar({ t, h = "h-1" }: { t: Triaged; h?: string }) {
@@ -23,21 +33,36 @@ export function BreakdownBar({ t, h = "h-1" }: { t: Triaged; h?: string }) {
   );
 }
 
+export function SlaChip({ sla, className }: { sla: Sla; className?: string }) {
+  if (sla.state === "none" || sla.state === "ok") return null;
+  return (
+    <span className={cn("border px-1 font-mono text-[9px] tracking-wider", sla.state === "breached" || sla.state === "missed" ? "border-red-500/60 text-red-400" : sla.state === "at-risk" ? "border-amber-500/60 text-amber-400" : "border-emerald-500/40 text-emerald-400", className)}>
+      {sla.state === "breached" ? "SLA BREACHED" : sla.state === "at-risk" ? "AT RISK" : sla.state === "met" ? "SLA MET" : "SLA MISSED"}
+    </span>
+  );
+}
+
+export type LensId = PolicyId | "custom";
+
 interface Props {
   queue: Triaged[];
   selected: Triaged | null;
   onSelect: (id: string) => void;
   weights: Weights;
   setWeights: (w: Weights) => void;
+  lens: LensId;
+  setLens: (id: PolicyId) => void;
+  ranks: Record<PolicyId, number> | null;
   filterLabel: string | null;
   clearFilter: () => void;
-  act: (id: string, status: Triaged["status"]) => void;
+  act: (id: string, p: Patch) => void;
+  now: number;
 }
 
-export function TriageDrawer({ queue, selected, onSelect, weights, setWeights, filterLabel, clearFilter, act }: Props) {
-  const open = queue.filter((q) => q.status !== "resolved");
+export function TriageDrawer({ queue, selected, onSelect, filterLabel, clearFilter, ...packet }: Props) {
+  const open = queue.filter((q) => !CLOSED.includes(q.status));
   return (
-    <aside className="flex min-h-0 w-[460px] shrink-0 flex-col border-l border-white/10 bg-[#090a0d]">
+    <aside className="flex min-h-0 w-[480px] shrink-0 flex-col border-l border-white/10 bg-[#090a0d]">
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/10 px-3 font-mono text-[11px] tracking-widest text-zinc-400">
         <span>
           MAINTENANCE QUEUE <span className="text-zinc-100 tabular-nums">{open.length}</span>
@@ -49,25 +74,27 @@ export function TriageDrawer({ queue, selected, onSelect, weights, setWeights, f
         )}
       </div>
 
-      <ol className="min-h-0 flex-1 overflow-y-auto">
+      <ol className="min-h-[200px] flex-1 overflow-y-auto">
         {queue.slice(0, 200).map((t, i) => (
           <li key={t.id}>
             <button
               onClick={() => onSelect(t.id)}
               className={cn(
-                "grid w-full grid-cols-[28px_1fr_44px] items-center gap-2 border-b border-white/5 px-3 py-2 text-left hover:bg-white/[0.03]",
+                "grid w-full grid-cols-[28px_1fr_44px] items-center gap-2 border-b border-white/5 px-3 py-1.5 text-left hover:bg-white/[0.03]",
                 selected?.id === t.id && "bg-amber-500/[0.07] outline outline-1 -outline-offset-1 outline-amber-500/50",
-                t.status === "resolved" && "opacity-40",
+                CLOSED.includes(t.status) && "opacity-40",
               )}
             >
               <span className="font-mono text-[11px] text-zinc-500 tabular-nums">{String(i + 1).padStart(2, "0")}</span>
               <span className="min-w-0">
-                <span className="flex items-center gap-1.5 font-mono text-[10px] text-zinc-500">
+                <span className="flex items-center gap-1.5 truncate font-mono text-[10px] text-zinc-500">
                   <span className="size-1.5 shrink-0" style={{ background: BAND_COLOR[t.band] }} />
                   {t.id} · {t.locality.toUpperCase()} · {t.status.toUpperCase()}
-                  {!t.dispatchReady && <span className="text-zinc-600">· UNCONFIRMED</span>}
+                  <SlaChip sla={t.sla} />
+                  {(t.escalationLevel ?? 0) > 0 && <span className="text-red-400">↑L{t.escalationLevel}</span>}
+                  {t.confidence < 0.6 && <span className="text-zinc-600">· LOW CONF</span>}
                 </span>
-                <span className="block truncate text-[13px] text-zinc-200">{t.title}</span>
+                <span className={cn("block truncate text-[13px] text-zinc-200", t.status === "rejected" && "line-through")}>{t.title}</span>
                 <span className="mt-1 block">
                   <BreakdownBar t={t} />
                 </span>
@@ -80,19 +107,29 @@ export function TriageDrawer({ queue, selected, onSelect, weights, setWeights, f
         ))}
       </ol>
 
-      {selected && <Explain t={selected} weights={weights} setWeights={setWeights} act={act} />}
+      {selected && <DecisionPacket key={selected.id} t={selected} {...packet} />}
     </aside>
   );
 }
 
-function Explain({ t, weights, setWeights, act }: { t: Triaged; weights: Weights; setWeights: (w: Weights) => void; act: Props["act"] }) {
+type PacketProps = Omit<Props, "queue" | "selected" | "onSelect" | "filterLabel" | "clearFilter"> & { t: Triaged };
+
+function DecisionPacket({ t, weights, setWeights, lens, setLens, ranks, act, now }: PacketProps) {
+  const [reason, setReason] = useState("");
   const wSum = FACTORS.reduce((s, f) => s + weights[f], 0) || 1;
+  const closed = CLOSED.includes(t.status);
+  const level = t.escalationLevel ?? 0;
+  const breaches = (t.escalations ?? []).filter((e) => e.auto).length;
+  const defaultReason = t.sla.state === "breached" ? "72 h SLA breached, no closure" : t.sla.state === "at-risk" ? "SLA at risk, crew not on site" : "Public-safety concern raised by control room";
+  const ConfIcon = t.confidence >= 0.85 ? ShieldCheck : t.confidence >= 0.6 ? ShieldHalf : ShieldAlert;
+
   return (
-    <section className="shrink-0 border-t border-white/10 bg-[#0b0c10]">
-      <div className="flex items-start justify-between gap-3 border-b border-white/5 px-3 py-2.5">
+    <section className="max-h-[72%] shrink-0 overflow-y-auto border-t border-amber-500/30 bg-[#0b0c10]">
+      {/* Header */}
+      <div className="flex items-start justify-between gap-3 border-b border-white/5 px-3 py-2">
         <div className="min-w-0">
-          <div className="font-mono text-[10px] tracking-widest text-zinc-500">
-            WHY #{t.id} · {CATEGORY_LABEL[t.category].toUpperCase()} · {t.source.toUpperCase()}
+          <div className="font-mono text-[10px] tracking-widest text-amber-500/90">
+            DECISION PACKET · #{t.id} · {CATEGORY_LABEL[t.category].toUpperCase()}
           </div>
           <div className="truncate text-sm text-zinc-100">{t.title}</div>
           <div className="truncate text-[11px] text-zinc-500">{t.note}</div>
@@ -107,9 +144,35 @@ function Explain({ t, weights, setWeights, act }: { t: Triaged; weights: Weights
         </div>
       </div>
 
-      <div className="px-3 pt-2.5">
-        <BreakdownBar t={t} h="h-2.5" />
-        <table className="mt-2 w-full font-mono text-[11px] tabular-nums">
+      {/* Policy lens */}
+      <div className="border-b border-white/5 px-3 py-2">
+        <div className="mb-1 flex items-center justify-between font-mono text-[9px] tracking-widest text-zinc-600">
+          <span>POLICY LENS {lens === "custom" && <span className="text-amber-500">· CUSTOM WEIGHTS</span>}</span>
+          <span>RANK UNDER LENS</span>
+        </div>
+        <div className="grid grid-cols-3 gap-1">
+          {POLICIES.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => setLens(p.id)}
+              title={p.blurb}
+              aria-pressed={lens === p.id}
+              className={cn(
+                "flex items-center justify-between border px-2 py-1 font-mono text-[10px]",
+                lens === p.id ? "border-amber-500 bg-amber-500/10 text-amber-300" : "border-white/10 text-zinc-400 hover:border-white/25",
+              )}
+            >
+              {p.label.toUpperCase()}
+              <span className="text-zinc-100 tabular-nums">{ranks && !closed ? `#${ranks[p.id]}` : "—"}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Factor breakdown */}
+      <div className="px-3 pt-2">
+        <BreakdownBar t={t} h="h-2" />
+        <table className="mt-1.5 w-full font-mono text-[11px] tabular-nums">
           <thead className="text-[9px] tracking-widest text-zinc-600">
             <tr>
               <th className="text-left font-normal">FACTOR</th>
@@ -120,7 +183,7 @@ function Explain({ t, weights, setWeights, act }: { t: Triaged; weights: Weights
           </thead>
           <tbody>
             {FACTORS.map((f) => (
-              <tr key={f} className="h-6">
+              <tr key={f} className="h-[22px]">
                 <td className="text-zinc-300">
                   <span className="mr-1.5 inline-block size-2 align-middle" style={{ background: FACTOR_COLOR[f] }} />
                   {FACTOR_LABEL[f]}
@@ -142,21 +205,118 @@ function Explain({ t, weights, setWeights, act }: { t: Triaged; weights: Weights
                 <td className="text-right text-zinc-100">{t.breakdown[f].toFixed(1)}</td>
               </tr>
             ))}
+            {t.adjustments.map((a) => (
+              <tr key={a.label} className="h-[22px] text-[10px]">
+                <td colSpan={3} className="text-zinc-500">
+                  {a.pts >= 0 ? "＋" : "－"} {a.label}
+                </td>
+                <td className={cn("text-right", a.pts >= 0 ? "text-amber-400" : "text-red-400")}>
+                  {a.pts >= 0 ? "+" : ""}
+                  {a.pts.toFixed(1)}
+                </td>
+              </tr>
+            ))}
+            <tr className="h-6 border-t border-white/10 text-[11px]">
+              <td colSpan={3} className="text-zinc-400">
+                Base {t.raw.toFixed(1)} → priority score
+              </td>
+              <td className="text-right font-semibold" style={{ color: BAND_COLOR[t.band] }}>
+                {t.score}
+              </td>
+            </tr>
           </tbody>
         </table>
-        <ul className="mt-2 space-y-0.5 text-[11px] text-amber-200/80">
-          {t.reasons.map((r) => (
-            <li key={r}>▸ {r}</li>
-          ))}
-        </ul>
       </div>
 
-      <div className="mt-2.5 grid grid-cols-4 border-y border-white/5 font-mono text-[10px] text-zinc-500">
+      {/* Evidence confidence & reporter trust */}
+      <div className="mt-2 border-t border-white/5 px-3 py-2">
+        <div className="flex items-center gap-3 font-mono text-[10px] text-zinc-500">
+          <span className="flex items-center gap-1 tracking-widest">
+            <ConfIcon className={cn("size-3.5", t.confidence >= 0.85 ? "text-emerald-400" : t.confidence >= 0.6 ? "text-amber-400" : "text-red-400")} />
+            CONFIDENCE <span className="text-zinc-100 tabular-nums">{Math.round(t.confidence * 100)}%</span>
+          </span>
+          <span className="tracking-widest">
+            SOURCE <span className="text-zinc-300">{t.source.toUpperCase()}</span>
+          </span>
+          {t.source === "citizen" && (
+            <span className="tracking-widest">
+              REPORTER <span className={cn(t.trust < 0.8 ? "text-red-400" : t.trust >= 1.2 ? "text-emerald-400" : "text-zinc-300")}>{t.trustLabel.toUpperCase()} {t.trust.toFixed(2)}×</span>
+            </span>
+          )}
+        </div>
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {t.flags.map((f) => (
+            <span key={f.text} className={cn("border px-1.5 py-0.5 text-[10px]", { good: "border-emerald-500/30 text-emerald-300/90", warn: "border-amber-500/40 text-amber-300", bad: "border-red-500/50 text-red-300" }[f.tone])}>
+              {f.text}
+            </span>
+          ))}
+          {t.reasons.map((r) => (
+            <span key={r} className="border border-white/10 px-1.5 py-0.5 text-[10px] text-zinc-400">
+              {r}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {/* SLA & escalation */}
+      <div className="border-t border-white/5 px-3 py-2">
+        <div className="flex items-center justify-between font-mono text-[10px]">
+          <span className="tracking-widest text-zinc-500">
+            72 H SLA{" "}
+            <span className={cn("font-semibold", SLA_TONE[t.sla.state])}>{t.sla.applies ? formatSla(t.sla) : "n/a (non-critical class)"}</span>
+          </span>
+          <span className="text-zinc-500">
+            OWNER <span className={cn(level ? "text-red-300" : "text-zinc-200")}>{t.authority}</span>
+          </span>
+        </div>
+        {t.sla.applies && (
+          <div className="mt-1 h-1 bg-white/5">
+            <div
+              className={cn("h-full", t.sla.state === "breached" || t.sla.state === "missed" ? "bg-red-500" : t.sla.state === "at-risk" ? "bg-amber-500" : "bg-emerald-500")}
+              style={{ width: `${Math.min(100, Math.max(2, ((now - t.createdAt) / (t.sla.deadline - t.createdAt)) * 100))}%` }}
+            />
+          </div>
+        )}
+        {(t.escalations?.length ?? 0) > 0 && (
+          <ol className="mt-1.5 space-y-0.5 font-mono text-[10px] text-zinc-400">
+            {t.escalations!.slice(-3).map((e) => (
+              <li key={e.at + e.reason}>
+                <span className="text-red-400">↑ {AUTHORITIES[e.level]}</span> · {e.reason} · {Math.max(0, Math.round((now - e.at) / 60_000))} min ago
+              </li>
+            ))}
+            {breaches > 0 && <li className="text-red-400/80">Breach flag: {breaches} automatic escalation{breaches > 1 ? "s" : ""}</li>}
+          </ol>
+        )}
+        {!closed && level < AUTHORITIES.length - 1 && (
+          <form
+            className="mt-1.5 flex gap-1"
+            onSubmit={(e) => {
+              e.preventDefault();
+              act(t.id, { escalate: reason.trim() || defaultReason });
+              setReason("");
+            }}
+          >
+            <input
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder={`Reason: ${defaultReason}`}
+              aria-label="Escalation reason"
+              className="h-7 min-w-0 flex-1 border border-white/10 bg-transparent px-2 text-[11px] outline-none placeholder:text-zinc-600 focus:border-red-500/50"
+            />
+            <button className="flex h-7 items-center gap-1 border border-red-500/50 bg-red-500/10 px-2 font-mono text-[10px] text-red-300 hover:bg-red-500/20">
+              <ArrowUpCircle className="size-3" /> ESCALATE TO {AUTHORITIES[level + 1].split(",")[0].toUpperCase()}
+            </button>
+          </form>
+        )}
+      </div>
+
+      {/* Cost / ETA */}
+      <div className="grid grid-cols-4 border-y border-white/5 font-mono text-[10px] text-zinc-500">
         {[
           ["EST. COST", inr(t.costInr)],
           ["EFFORT", `${t.effortHours} h`],
           ["CREW ETA", `${t.etaMin} min`],
-          ["EVIDENCE", `${t.evidenceCount} rpt${t.photo ? " +📷" : ""}`],
+          ["EVIDENCE", `${t.evidenceCount} rpt${t.photo ? " +photo" : ""}`],
         ].map(([k, v]) => (
           <div key={k} className="border-r border-white/5 px-3 py-1.5 last:border-r-0">
             <div className="tracking-widest">{k}</div>
@@ -165,29 +325,30 @@ function Explain({ t, weights, setWeights, act }: { t: Triaged; weights: Weights
         ))}
       </div>
 
-      <div className="flex gap-1.5 px-3 py-2.5">
-        <ActBtn icon={CheckCircle2} label="Verify" on={() => act(t.id, "verified")} disabled={t.verified} />
-        <ActBtn icon={Truck} label="Dispatch crew" on={() => act(t.id, "dispatched")} disabled={t.status === "dispatched" || t.status === "resolved"} hot={t.dispatchReady} />
-        <ActBtn icon={Wrench} label="Resolve" on={() => act(t.id, "resolved")} disabled={t.status === "resolved"} />
-        <ActBtn icon={CircleDot} label="Reopen" on={() => act(t.id, "open")} disabled={t.status === "open"} />
+      {/* Actions */}
+      <div className="grid grid-cols-4 gap-1 px-3 py-2">
+        <ActBtn icon={CheckCircle2} label="Verify" on={() => act(t.id, { status: "verified" })} disabled={t.verified || closed} />
+        <ActBtn icon={Truck} label="Dispatch" on={() => act(t.id, { status: "dispatched" })} disabled={t.status === "dispatched" || closed} hot={t.dispatchReady && t.status !== "dispatched" && t.status !== "stabilized"} />
+        <ActBtn icon={Construction} label="Stabilize" on={() => act(t.id, { status: "stabilized" })} disabled={t.status === "stabilized" || closed} />
+        <ActBtn icon={Wrench} label="Resolve" on={() => act(t.id, { status: "resolved" })} disabled={closed} />
+        <ActBtn icon={Copy} label="Flag dup" on={() => act(t.id, { flag: "duplicate" })} disabled={closed} danger />
+        <ActBtn icon={ShieldAlert} label="Flag false" on={() => act(t.id, { flag: "false" })} disabled={closed} danger />
+        <ActBtn icon={CircleDot} label="Reopen" on={() => act(t.id, { status: "open" })} disabled={t.status === "open"} />
+        <div className="flex items-center justify-center font-mono text-[9px] text-zinc-600">{t.dispatchReady ? "DISPATCH-READY" : "DISPATCH GATED"}</div>
       </div>
-      {!t.dispatchReady && (
-        <div className="flex items-center gap-1.5 px-3 pb-2.5 text-[11px] text-zinc-500">
-          <Users className="size-3" /> Dispatch gated: single unverified citizen report.
-        </div>
-      )}
     </section>
   );
 }
 
-function ActBtn({ icon: Icon, label, on, disabled, hot }: { icon: typeof Truck; label: string; on: () => void; disabled?: boolean; hot?: boolean }) {
+function ActBtn({ icon: Icon, label, on, disabled, hot, danger }: { icon: typeof Truck; label: string; on: () => void; disabled?: boolean; hot?: boolean; danger?: boolean }) {
   return (
     <button
       onClick={on}
       disabled={disabled}
       className={cn(
-        "flex h-7 flex-1 items-center justify-center gap-1.5 border border-white/10 font-mono text-[10px] tracking-wider text-zinc-300 uppercase hover:border-white/25 hover:bg-white/5 disabled:opacity-30",
+        "flex h-7 items-center justify-center gap-1.5 border border-white/10 font-mono text-[10px] tracking-wider text-zinc-300 uppercase hover:border-white/25 hover:bg-white/5 disabled:opacity-30",
         hot && !disabled && "border-amber-500/60 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20",
+        danger && !disabled && "text-red-300/90 hover:border-red-500/50",
       )}
     >
       <Icon className="size-3" />
