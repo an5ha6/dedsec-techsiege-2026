@@ -25,6 +25,7 @@ import { patchReport, useReports } from "@/lib/use-reports";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { CrewDispatchView } from "./crew-dispatch-view";
+import { getDeviceId, thumbnail } from "@/lib/device";
 
 const ICON: Record<Category, typeof Waves> = {
   road: Construction,
@@ -105,21 +106,10 @@ const PRESETS: Preset[] = [
   },
 ];
 
-const DEVICE_KEY = "mng-field-device";
 const OUTBOX_KEY = "mng-field-outbox";
 
 interface QueuedEvidence extends EvidenceInput {
   localId: string;
-}
-
-function getDeviceId(): string {
-  if (typeof window === "undefined") return "dev-ssr";
-  let id = localStorage.getItem(DEVICE_KEY);
-  if (!id) {
-    id = `dev-${crypto.randomUUID()}`;
-    localStorage.setItem(DEVICE_KEY, id);
-  }
-  return id;
 }
 
 function readOutbox(): QueuedEvidence[] {
@@ -144,16 +134,6 @@ function writeOutbox(items: QueuedEvidence[]) {
 const hhmm = (t: number) =>
   new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
 
-/** Downscale to a compact JPEG so photo evidence streams cleanly over LAN/SSE. */
-async function thumbnail(file: File, max = 320): Promise<string> {
-  const img = await createImageBitmap(file);
-  const s = Math.min(1, max / Math.max(img.width, img.height));
-  const c = document.createElement("canvas");
-  c.width = Math.round(img.width * s);
-  c.height = Math.round(img.height * s);
-  c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
-  return c.toDataURL("image/jpeg", 0.7);
-}
 
 async function sendEvidence(body: EvidenceInput): Promise<{ status: number; data: IntakeResult & { error?: string }; ms: number }> {
   const t0 = performance.now();

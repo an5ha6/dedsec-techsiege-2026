@@ -21,6 +21,8 @@ Team workflow and setup for people: `CONTRIBUTING.md`.
 - `src/lib/store.ts` — in-memory server store + SSE pub/sub, reporter registry, SLA sweep every 30 s (single process; resets on restart).
 - `src/app/api/stream` — SSE feed. `src/app/api/reports` — POST evidence (429 quota, 409 self-repeat, 200 corroboration merge) / PATCH status, flag, escalate. `src/app/api/reporter` — trust + quota.
 - `src/app/page.tsx` — command center HUD. `src/app/field/page.tsx` — mobile citizen/crew route.
+- `src/app/citizen` — public citizen portal (`src/components/citizen/`). `src/lib/citizen-sync.ts` maps its reports to `POST /api/reports` and back; `src/lib/device.ts` holds the shared device ID and photo downscale.
+- `src/app/api/commander` — POST `{ command }` → filtered queue. `src/app/api/simulate` — POST `{ action: "SEED" | "STRESS_500" | "RESET" }`.
 
 ## Design
 

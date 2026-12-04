@@ -28,9 +28,13 @@ import {
 import { MOCK_CITIZEN_REPORTS } from "@/data/mockCitizenReports";
 import { ISSUE_TYPES, type CitizenReport, type CitizenStatus, type IssueType } from "@/types/citizen-report";
 import { CityMap, type MapPoint } from "./city-map";
+import { citizenStatus, fromServer, STATUS_RANK, toEvidence } from "@/lib/citizen-sync";
+import { getDeviceId, thumbnail } from "@/lib/device";
+import type { IntakeResult, ReporterView } from "@/lib/store";
+import { useReports } from "@/lib/use-reports";
 
 const STORAGE_KEY = "mng-citizen-reports-v1";
-const PHOTO_LIMIT = 1_300_000;
+const PHOTO_MAX_BYTES = 120_000; // reports API limit for a photo data URL
 const DAILY_QUOTA = 50;
 const SEVERITY_NAMES = ["", "Minor", "Low", "Moderate", "Severe", "Critical"] as const;
 const DEFAULT_POINT: MapPoint = {
@@ -141,10 +145,14 @@ export function CitizenApp() {
   const [mapZoom, setMapZoom] = useState(1);
   const [locationMessage, setLocationMessage] = useState("");
   const [submittedReport, setSubmittedReport] = useState<CitizenReport | null>(null);
-  const [trackingReport, setTrackingReport] = useState<CitizenReport | null>(null);
+  const [trackingPick, setTrackingReport] = useState<CitizenReport | null>(null);
   const [trackId, setTrackId] = useState("MNG-2024-00123");
   const [trackError, setTrackError] = useState("");
   const [copied, setCopied] = useState(false);
+  const [me, setMe] = useState<ReporterView | null>(null);
+  const [sending, setSending] = useState(false);
+  const [deliveryNote, setDeliveryNote] = useState("");
+  const { reports: live, link } = useReports();
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -164,6 +172,10 @@ export function CitizenApp() {
         setReady(true);
       }
     }, 0);
+    fetch(`/api/reporter?id=${getDeviceId()}`)
+      .then((r) => r.json())
+      .then((v: ReporterView) => v.quota && setMe(v))
+      .catch(() => {});
     return () => window.clearTimeout(timer);
   }, []);
 
@@ -176,9 +188,23 @@ export function CitizenApp() {
     }
   }, [ready, reports]);
 
-  const recentReports = useMemo(() => [...reports].sort((a, b) => b.reportedAt.localeCompare(a.reportedAt)), [reports]);
+  // Reports sent from this browser follow the command centre's live status; any server ID can be tracked.
+  const liveById = useMemo(() => new Map(live.map((r) => [r.id.toLowerCase(), r])), [live]);
+  const shown = useMemo(() => reports.map((r) => {
+    const s = liveById.get(r.id.toLowerCase());
+    return s ? { ...r, status: citizenStatus(s.status) } : r;
+  }), [reports, liveById]);
+  const lookup = (id: string): CitizenReport | null => {
+    const key = id.trim().toLowerCase();
+    const s = liveById.get(key);
+    return shown.find((r) => r.id.toLowerCase() === key) ?? (s ? fromServer(s) : null);
+  };
+  const trackingReport = trackingPick ? lookup(trackingPick.id) ?? trackingPick : null;
+  const trackingLive = trackingReport ? liveById.has(trackingReport.id.toLowerCase()) : false;
+  const recentReports = useMemo(() => [...shown].sort((a, b) => b.reportedAt.localeCompare(a.reportedAt)), [shown]);
   const reportsToday = todayKey ? reports.filter((report) => istDayKey(report.reportedAt) === todayKey).length : 0;
-  const quotaRemaining = Math.max(0, DAILY_QUOTA - reportsToday);
+  const quotaCap = me?.quota.cap ?? DAILY_QUOTA;
+  const quotaRemaining = me ? me.quota.remaining : Math.max(0, DAILY_QUOTA - reportsToday);
   const filteredPlaces = useMemo(() => {
     const query = mapSearch.trim().toLowerCase();
     return query ? PLACES.filter((place) => place.name.toLowerCase().includes(query)) : [];
@@ -202,7 +228,7 @@ export function CitizenApp() {
     const value = id ?? submittedReport?.id ?? "MNG-2024-00123";
     setTrackId(value);
     setTrackError("");
-    setTrackingReport(reports.find((report) => report.id.toLowerCase() === value.toLowerCase()) ?? null);
+    setTrackingReport(lookup(value));
     setView("track");
   }
 
@@ -225,13 +251,11 @@ export function CitizenApp() {
       event.target.value = "";
       return;
     }
-    if (file.size > PHOTO_LIMIT) {
-      setPhotoMessage("This demo keeps photos under 1.3 MB so they fit in browser storage.");
-      event.target.value = "";
-      return;
-    }
     try {
-      setPhotoDataUrl(await readPhoto(file));
+      // Downscale so the photo fits the reports API and browser storage.
+      let url = await thumbnail(file, 640);
+      if (url.length > PHOTO_MAX_BYTES) url = await thumbnail(file, 320);
+      setPhotoDataUrl(url.length <= PHOTO_MAX_BYTES ? url : await readPhoto(file));
     } catch (error) {
       setPhotoMessage(error instanceof Error ? error.message : "Could not read this photo.");
     }
@@ -287,9 +311,47 @@ export function CitizenApp() {
     );
   }
 
+  /** Send to the command centre; keep a local copy either way so the citizen can track it. */
+  async function deliver(draft: CitizenReport, fail: (message: string) => void) {
+    setSending(true);
+    let report = draft;
+    let note: string;
+    const evidence = toEvidence(draft, getDeviceId(), Date.now());
+    if (!evidence) note = "Saved on this device. Garbage collection is handled by the waste desk, not the infrastructure command centre.";
+    else {
+      try {
+        const res = await fetch("/api/reports", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(evidence) });
+        const data = (await res.json()) as Partial<IntakeResult> & { error?: string; resetAt?: number };
+        if (data.reporter) setMe(data.reporter);
+        if (data.kind === "quota") {
+          const at = data.resetAt ? new Date(data.resetAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) : "tomorrow";
+          fail(`Daily limit reached (${data.reporter?.quota.cap ?? quotaCap}/${data.reporter?.quota.cap ?? quotaCap}). Next slot at ${at} IST. Ask a neighbour to report it instead.`);
+          setSending(false);
+          return;
+        }
+        if (data.kind && "report" in data && data.report) {
+          report = { ...draft, id: data.report.id, status: citizenStatus(data.report.status) };
+          note = data.kind === "corroborated"
+            ? `This matches an open issue, so your report was added to ${data.report.id} as corroboration.`
+            : data.kind === "self-repeat"
+              ? `You already reported this as ${data.report.id}. It was not counted again.`
+              : "Sent live to the Mangaluru command centre.";
+        } else note = `Saved on this device only: ${data.error ?? "the server rejected the report"}.`;
+      } catch {
+        note = "No connection, so this report is saved on this device only. Try again when you are online.";
+      }
+    }
+    setReports((items) => [report, ...items.filter((item) => item.id !== report.id)]);
+    setSubmittedReport(report);
+    setDeliveryNote(note);
+    setCopied(false);
+    setView("confirmation");
+    setSending(false);
+  }
+
   function submitReport() {
     if (quotaRemaining <= 0) {
-      setFormError("You have used today's 50-report demo quota. You can track your existing reports below.");
+      setFormError("You have used today's report quota. You can track your existing reports below.");
       setView("report");
       return;
     }
@@ -307,10 +369,10 @@ export function CitizenApp() {
       status: "reported",
       reportedAt: createdAt,
     };
-    setReports((items) => [report, ...items]);
-    setSubmittedReport(report);
-    setCopied(false);
-    setView("confirmation");
+    void deliver(report, (message) => {
+      setFormError(message);
+      setView("report");
+    });
   }
 
   function submitDemoEvidence(preset: (typeof DEMO_EVIDENCE)[number]) {
@@ -330,15 +392,12 @@ export function CitizenApp() {
       status: "reported",
       reportedAt: new Date().toISOString(),
     };
-    setReports((items) => [report, ...items]);
-    setSubmittedReport(report);
-    setCopied(false);
-    setView("confirmation");
+    void deliver(report, setStorageWarning);
   }
 
   function trackReport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const found = reports.find((report) => report.id.toLowerCase() === trackId.trim().toLowerCase());
+    const found = lookup(trackId);
     setTrackingReport(found ?? null);
     setTrackError(found ? "" : "We couldn't find that report ID. Check the number or choose a recent report below.");
   }
@@ -356,7 +415,7 @@ export function CitizenApp() {
   const visibleStep = view === "report" ? 1 : view === "location" ? 2 : view === "review" ? 3 : 0;
 
   return (
-    <div className="min-h-dvh bg-[#f5f7fb] text-slate-900">
+    <div className="min-h-dvh overflow-x-hidden bg-[#f5f7fb] text-slate-900">
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur">
         <div className="mx-auto flex h-[72px] max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
           <button type="button" onClick={() => setView("home")} className="flex items-center gap-3 text-left" aria-label="MNG Infra home">
@@ -377,7 +436,7 @@ export function CitizenApp() {
 
       <main className="mx-auto max-w-7xl px-3 pb-12 pt-5 sm:px-6 sm:pb-16 sm:pt-10 lg:px-8">
         {view === "home" && (
-          <HomeView reports={reports} quotaRemaining={quotaRemaining} onReport={beginReport} onTrack={openTracking} onDemoEvidence={submitDemoEvidence} />
+          <HomeView reports={shown} quotaRemaining={quotaRemaining} quotaCap={quotaCap} me={me} onReport={beginReport} onTrack={openTracking} onDemoEvidence={submitDemoEvidence} />
         )}
 
         {(view === "report" || view === "location" || view === "review") && (
@@ -391,7 +450,7 @@ export function CitizenApp() {
                   <h1 className="mt-2 text-3xl font-extrabold tracking-tight sm:text-[34px]">Report a New Issue</h1>
                   <p className="mt-2 text-sm leading-6 text-slate-500">A few details help the right civic team understand and verify the problem.</p>
                 </div>
-                <QuotaTrustBar remaining={quotaRemaining} />
+                <QuotaTrustBar remaining={quotaRemaining} cap={quotaCap} me={me} />
                 <div className="mt-5"><DemoEvidenceGrid remaining={quotaRemaining} onSelect={submitDemoEvidence} compact /></div>
                 <form onSubmit={handleReportContinue} className="space-y-6">
                   <fieldset>
@@ -488,13 +547,13 @@ export function CitizenApp() {
                     <div className="flex items-start gap-2 border-t border-slate-100 pt-4 text-sm"><MapPin className="mt-0.5 size-4 shrink-0 text-blue-700" /><span><span className="block font-semibold">{point.name}</span><span className="mt-0.5 block text-xs text-slate-500">{point.latitude.toFixed(4)}, {point.longitude.toFixed(4)}</span></span><button type="button" onClick={() => setView("location")} className="ml-auto text-sm font-semibold text-blue-700 hover:underline">Edit</button></div>
                   </div>
                 </div>
-                <div className="mt-5 flex flex-col-reverse justify-between gap-3 sm:flex-row"><button type="button" onClick={() => setView("location")} className="rounded-xl px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-100">Back to location</button><PrimaryButton type="button" onClick={submitReport}>Submit Report <ArrowRight className="size-4" /></PrimaryButton></div>
+                <div className="mt-5 flex flex-col-reverse justify-between gap-3 sm:flex-row"><button type="button" onClick={() => setView("location")} className="rounded-xl px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-100">Back to location</button><PrimaryButton type="button" onClick={submitReport} disabled={sending}>{sending ? "Sending…" : "Submit Report"} <ArrowRight className="size-4" /></PrimaryButton></div>
               </div>
             )}
           </section>
         )}
 
-        {view === "confirmation" && submittedReport && <ConfirmationView report={submittedReport} copied={copied} onCopy={() => void copyReportId(submittedReport.id)} onTrack={() => openTracking(submittedReport.id)} onHome={() => setView("home")} />}
+        {view === "confirmation" && submittedReport && <ConfirmationView report={submittedReport} note={deliveryNote} copied={copied} onCopy={() => void copyReportId(submittedReport.id)} onTrack={() => openTracking(submittedReport.id)} onHome={() => setView("home")} />}
 
         {view === "track" && (
           <section className="mx-auto max-w-3xl">
@@ -509,7 +568,7 @@ export function CitizenApp() {
               </form>
               <div className="mt-4"><p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Recent reports</p><div className="flex flex-wrap gap-2">{recentReports.slice(0, 5).map((report) => <button type="button" key={report.id} onClick={() => { setTrackId(report.id); setTrackingReport(report); setTrackError(""); }} className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${trackingReport?.id === report.id ? "border-blue-300 bg-blue-50 text-blue-800" : "border-slate-200 text-slate-600 hover:border-blue-200 hover:text-blue-700"}`}>{report.id}</button>)}</div></div>
               {trackError && <p role="alert" className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{trackError}</p>}
-              {trackingReport ? <TrackingCard report={trackingReport} onResolved={() => setView("resolved")} /> : <div className="mt-6 rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center"><span className="mx-auto grid size-11 place-items-center rounded-xl bg-white text-slate-400"><Search className="size-5" /></span><p className="mt-3 text-sm font-semibold text-slate-700">Choose a report or enter an ID</p><p className="mt-1 text-xs text-slate-500">Demo reports are stored in this browser.</p></div>}
+              {trackingReport ? <TrackingCard report={trackingReport} live={trackingLive} onResolved={() => setView("resolved")} /> : <div className="mt-6 rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center"><span className="mx-auto grid size-11 place-items-center rounded-xl bg-white text-slate-400"><Search className="size-5" /></span><p className="mt-3 text-sm font-semibold text-slate-700">Choose a report or enter an ID</p><p className="mt-1 text-xs text-slate-500">Reports you send are tracked live from the command centre.</p></div>}
             </div>
           </section>
         )}
@@ -518,13 +577,13 @@ export function CitizenApp() {
       </main>
 
       <footer className="border-t border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-6 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8"><span className="font-semibold text-slate-700">MNG<span className="text-blue-700">{"//"}</span>INFRA <span className="font-normal text-slate-400">· Citizen portal demo</span></span><span>Demo reports stay in this browser. No account required.</span></div>
+        <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-6 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8"><span className="font-semibold text-slate-700">MNG<span className="text-blue-700">{"//"}</span>INFRA <span className="font-normal text-slate-400">· Citizen portal demo</span></span><span>{link === "live" ? "Connected live to the MNG command centre." : "Offline: reports are kept on this device."} No account required.</span></div>
       </footer>
     </div>
   );
 }
 
-function HomeView({ reports, quotaRemaining, onReport, onTrack, onDemoEvidence }: { reports: CitizenReport[]; quotaRemaining: number; onReport: (type?: IssueType) => void; onTrack: (id?: string) => void; onDemoEvidence: (preset: (typeof DEMO_EVIDENCE)[number]) => void }) {
+function HomeView({ reports, quotaRemaining, quotaCap, me, onReport, onTrack, onDemoEvidence }: { reports: CitizenReport[]; quotaRemaining: number; quotaCap: number; me: ReporterView | null; onReport: (type?: IssueType) => void; onTrack: (id?: string) => void; onDemoEvidence: (preset: (typeof DEMO_EVIDENCE)[number]) => void }) {
   const issueTypes: IssueType[] = [...ISSUE_TYPES];
   return <>
     <section className="relative overflow-hidden rounded-[24px] bg-gradient-to-br from-[#102e65] via-[#16468b] to-[#2765c4] px-5 py-8 text-white shadow-[0_22px_70px_-35px_rgba(29,78,216,0.65)] sm:rounded-[30px] sm:px-10 sm:py-14 lg:px-14 lg:py-[72px]">
@@ -541,10 +600,10 @@ function HomeView({ reports, quotaRemaining, onReport, onTrack, onDemoEvidence }
       <span aria-hidden="true" className="absolute -right-32 -top-48 size-[500px] rounded-full border border-white/[0.07]" /><span aria-hidden="true" className="absolute -right-8 -top-24 size-[340px] rounded-full border border-white/[0.07]" />
     </section>
 
-    <section className="mt-4 sm:mt-5"><QuotaTrustBar remaining={quotaRemaining} /></section>
+    <section className="mt-4 sm:mt-5"><QuotaTrustBar remaining={quotaRemaining} cap={quotaCap} me={me} /></section>
 
     <section className="mt-8 sm:mt-10">
-      <div className="flex items-end justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-blue-700 sm:text-xs">1-tap demo evidence</p><h2 className="mt-1 text-lg font-extrabold tracking-tight sm:text-2xl">Try a sample report</h2></div><p className="text-right text-[10px] text-slate-400 sm:text-xs">Saves to this browser</p></div>
+      <div className="flex items-end justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-blue-700 sm:text-xs">1-tap demo evidence</p><h2 className="mt-1 text-lg font-extrabold tracking-tight sm:text-2xl">Try a sample report</h2></div><p className="text-right text-[10px] text-slate-400 sm:text-xs">Sends live to the command centre</p></div>
       <div className="mt-3 sm:mt-5"><DemoEvidenceGrid remaining={quotaRemaining} onSelect={onDemoEvidence} /></div>
     </section>
 
@@ -554,17 +613,17 @@ function HomeView({ reports, quotaRemaining, onReport, onTrack, onDemoEvidence }
     </section>
 
     <section className="mt-12 grid gap-6 lg:grid-cols-[1fr_310px]">
-      <div className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7"><div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">From your community</p><h2 className="mt-1 text-xl font-extrabold">Recent demo reports</h2></div><button type="button" onClick={() => onTrack()} className="text-xs font-bold text-blue-700 hover:underline">Track one</button></div><div className="mt-4 divide-y divide-slate-100">{[...reports].sort((a, b) => b.reportedAt.localeCompare(a.reportedAt)).slice(0, 3).map((report) => <button key={report.id} type="button" onClick={() => onTrack(report.id)} className="flex w-full items-center gap-3 py-3 text-left"><span className={`grid size-10 shrink-0 place-items-center rounded-xl ${ISSUE_META[report.type].soft} ${ISSUE_META[report.type].tone}`}><IssueIcon type={report.type} /></span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{report.title}</span><span className="mt-0.5 block truncate text-xs text-slate-500">{report.id} · {report.locationName}</span></span><StatusPill status={report.status} /></button>)}</div></div>
+      <div className="min-w-0 rounded-3xl border border-slate-200 bg-white p-5 sm:p-7"><div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">From your community</p><h2 className="mt-1 text-xl font-extrabold">Recent demo reports</h2></div><button type="button" onClick={() => onTrack()} className="text-xs font-bold text-blue-700 hover:underline">Track one</button></div><div className="mt-4 divide-y divide-slate-100">{[...reports].sort((a, b) => b.reportedAt.localeCompare(a.reportedAt)).slice(0, 3).map((report) => <button key={report.id} type="button" onClick={() => onTrack(report.id)} className="flex w-full items-center gap-3 py-3 text-left"><span className={`grid size-10 shrink-0 place-items-center rounded-xl ${ISSUE_META[report.type].soft} ${ISSUE_META[report.type].tone}`}><IssueIcon type={report.type} /></span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{report.title}</span><span className="mt-0.5 block truncate text-xs text-slate-500">{report.id} · {report.locationName}</span></span><StatusPill status={report.status} /></button>)}</div></div>
       <div className="rounded-3xl border border-blue-100 bg-blue-50/70 p-5 sm:p-6"><span className="grid size-10 place-items-center rounded-xl bg-white text-blue-700"><ClipboardCheck className="size-5" /></span><h3 className="mt-4 text-lg font-bold">A simple way to be heard</h3><p className="mt-2 text-sm leading-6 text-slate-600">Add a few details, pin the place, then use your report ID to check the demo status whenever you like.</p><button type="button" onClick={() => onTrack()} className="mt-4 inline-flex items-center gap-1.5 text-sm font-bold text-blue-700 hover:underline">Track an issue <ArrowRight className="size-4" /></button></div>
     </section>
   </>;
 }
 
-function QuotaTrustBar({ remaining }: { remaining: number }) {
-  const used = DAILY_QUOTA - remaining;
+function QuotaTrustBar({ remaining, cap, me }: { remaining: number; cap: number; me: ReporterView | null }) {
+  const used = cap - remaining;
   return <div className="grid grid-cols-2 divide-x divide-slate-200 rounded-2xl border border-slate-200 bg-white shadow-sm">
-    <div className="p-3.5 sm:p-4"><p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">Daily quota</p><p className="mt-1 text-sm font-extrabold text-slate-800 sm:text-base">{remaining}/{DAILY_QUOTA} <span className="text-xs font-medium text-slate-500">left today</span></p><div className="mt-2 h-1 overflow-hidden rounded-full bg-slate-100"><span className="block h-full rounded-full bg-blue-600" style={{ width: `${Math.min(100, (used / DAILY_QUOTA) * 100)}%` }} /></div></div>
-    <div className="p-3.5 sm:p-4"><p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">Reporter trust</p><p className="mt-1 text-sm font-extrabold text-slate-800 sm:text-base">Standard <span className="font-mono text-xs font-semibold text-slate-500">· 1.00×</span></p><p className="mt-1 text-[10px] text-slate-400">Local demo profile</p></div>
+    <div className="p-3.5 sm:p-4"><p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">Daily quota</p><p className="mt-1 text-sm font-extrabold text-slate-800 sm:text-base">{remaining}/{cap} <span className="text-xs font-medium text-slate-500">left today</span></p><div className="mt-2 h-1 overflow-hidden rounded-full bg-slate-100"><span className="block h-full rounded-full bg-blue-600" style={{ width: `${Math.min(100, (used / cap) * 100)}%` }} /></div></div>
+    <div className="p-3.5 sm:p-4"><p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">Reporter trust</p><p className="mt-1 text-sm font-extrabold text-slate-800 sm:text-base">{me?.trustLabel ?? "Standard"} <span className="font-mono text-xs font-semibold text-slate-500">· {(me?.trust ?? 1).toFixed(2)}×</span></p><p className="mt-1 text-[10px] text-slate-400">{me ? "Live reporter profile" : "Offline profile"}</p></div>
   </div>;
 }
 
@@ -605,10 +664,10 @@ function StatusPill({ status }: { status: CitizenStatus }) {
   return <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold sm:text-xs ${style}`}>{statusLabel(status)}</span>;
 }
 
-function ConfirmationView({ report, copied, onCopy, onTrack, onHome }: { report: CitizenReport; copied: boolean; onCopy: () => void; onTrack: () => void; onHome: () => void }) {
+function ConfirmationView({ report, note, copied, onCopy, onTrack, onHome }: { report: CitizenReport; note: string; copied: boolean; onCopy: () => void; onTrack: () => void; onHome: () => void }) {
   return <section className="mx-auto max-w-2xl py-8 text-center sm:py-14">
     <span className="mx-auto grid size-[68px] place-items-center rounded-full bg-emerald-100 text-emerald-700 ring-8 ring-emerald-50"><Check className="size-8" strokeWidth={3} /></span>
-    <p className="mt-7 text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">Thank you for helping our city</p><h1 className="mt-2 text-3xl font-extrabold tracking-tight sm:text-4xl">Report Submitted!</h1><p className="mt-3 text-sm leading-6 text-slate-500">Your issue has been reported successfully.</p>
+    <p className="mt-7 text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">Thank you for helping our city</p><h1 className="mt-2 text-3xl font-extrabold tracking-tight sm:text-4xl">Report Submitted!</h1><p className="mt-3 text-sm leading-6 text-slate-500">{note || "Your issue has been reported successfully."}</p>
     <div className="mt-8 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7"><p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">Your report ID</p><div className="mt-3 flex items-center justify-center gap-2 rounded-xl border border-blue-100 bg-blue-50 px-3 py-4"><span className="font-mono text-xl font-bold tracking-wide text-blue-800 sm:text-2xl">#{report.id}</span><button type="button" onClick={onCopy} aria-label="Copy report ID" className="grid size-9 place-items-center rounded-lg bg-white text-blue-700 hover:bg-blue-100">{copied ? <CheckCircle2 className="size-4 text-emerald-600" /> : <Copy className="size-4" />}</button></div><p role="status" className="mt-2 min-h-4 text-xs text-emerald-700">{copied ? "Copied to clipboard" : "Keep this ID to track your report"}</p>
       <div className="mt-5 flex flex-col gap-2 sm:flex-row"><PrimaryButton onClick={onTrack}>Track Status <ArrowRight className="size-4" /></PrimaryButton><button type="button" onClick={onHome} className="min-h-12 rounded-xl border border-slate-200 px-5 py-3 text-sm font-bold text-slate-700 transition hover:border-blue-200 hover:bg-blue-50">Back to Home</button></div>
     </div>
@@ -616,19 +675,20 @@ function ConfirmationView({ report, copied, onCopy, onTrack, onHome }: { report:
   </section>;
 }
 
-function TrackingCard({ report, onResolved }: { report: CitizenReport; onResolved: () => void }) {
+function TrackingCard({ report, live, onResolved }: { report: CitizenReport; live: boolean; onResolved: () => void }) {
+  const rank = STATUS_RANK[report.status];
   const steps: { label: string; date?: string; active: boolean }[] = [
     { label: "Reported", date: report.reportedAt, active: true },
-    { label: "Verified", date: report.verifiedAt, active: Boolean(report.verifiedAt) },
-    { label: "In Progress", date: report.inProgressAt, active: Boolean(report.inProgressAt) },
-    { label: "Resolved", date: report.resolvedAt, active: Boolean(report.resolvedAt) },
+    { label: "Verified", date: report.verifiedAt, active: Boolean(report.verifiedAt) || rank >= 1 },
+    { label: "In Progress", date: report.inProgressAt, active: Boolean(report.inProgressAt) || rank >= 2 },
+    { label: "Resolved", date: report.resolvedAt, active: Boolean(report.resolvedAt) || rank >= 3 },
   ];
   return <div className="mt-6 overflow-hidden rounded-2xl border border-slate-200">
     <div className="flex flex-col gap-3 bg-slate-50 p-4 sm:flex-row sm:items-start sm:justify-between sm:p-5"><div className="min-w-0"><span className="font-mono text-xs font-bold tracking-wide text-slate-500">#{report.id}</span><h2 className="mt-1 text-lg font-bold">{report.title}</h2><p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500"><MapPin className="size-3.5" />{report.locationName}</p><p className="mt-1 text-[11px] font-medium text-slate-500">{ISSUE_META[report.type].label} · Severity {report.severity ?? 3}/5</p></div><StatusPill status={report.status} /></div>
     <div className="p-4 sm:p-6"><div className="flex items-center justify-between border-b border-slate-100 pb-4"><div><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Current status</p><p className="mt-1 text-sm font-bold">{statusLabel(report.status)}</p></div><span className={`grid size-10 place-items-center rounded-xl ${ISSUE_META[report.type].soft} ${ISSUE_META[report.type].tone}`}><IssueIcon type={report.type} /></span></div>
-      <ol className="mt-5 space-y-0">{steps.map((step, index) => <li key={step.label} className="relative flex min-h-[66px] gap-3">{index < steps.length - 1 && <span aria-hidden="true" className={`absolute left-[14px] top-8 h-[calc(100%-1rem)] w-px ${step.active && steps[index + 1].active ? "bg-emerald-300" : "bg-slate-200"}`} />}<span className={`z-10 grid size-[30px] shrink-0 place-items-center rounded-full ${step.active ? "bg-emerald-100 text-emerald-700" : "border border-slate-200 bg-white text-slate-300"}`}>{step.active ? <Check className="size-4" strokeWidth={2.5} /> : <Circle className="size-3" />}</span><span className="pt-0.5"><span className={`block text-sm font-semibold ${step.active ? "text-slate-800" : "text-slate-400"}`}>{step.label}</span><span className="mt-0.5 block text-xs text-slate-500">{step.active ? formatDate(step.date) : "Awaiting update"}</span></span></li>)}</ol>
+      <ol className="mt-5 space-y-0">{steps.map((step, index) => <li key={step.label} className="relative flex min-h-[66px] gap-3">{index < steps.length - 1 && <span aria-hidden="true" className={`absolute left-[14px] top-8 h-[calc(100%-1rem)] w-px ${step.active && steps[index + 1].active ? "bg-emerald-300" : "bg-slate-200"}`} />}<span className={`z-10 grid size-[30px] shrink-0 place-items-center rounded-full ${step.active ? "bg-emerald-100 text-emerald-700" : "border border-slate-200 bg-white text-slate-300"}`}>{step.active ? <Check className="size-4" strokeWidth={2.5} /> : <Circle className="size-3" />}</span><span className="pt-0.5"><span className={`block text-sm font-semibold ${step.active ? "text-slate-800" : "text-slate-400"}`}>{step.label}</span><span className="mt-0.5 block text-xs text-slate-500">{step.active ? (step.date ? formatDate(step.date) : "Updated by the command centre") : "Awaiting update"}</span></span></li>)}</ol>
       {report.status === "resolved" && <button type="button" onClick={onResolved} className="mt-2 inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-800">View resolution summary <ArrowRight className="size-4" /></button>}
-      <p className="mt-3 text-[11px] leading-5 text-slate-400">This is a seeded or locally saved demo record. Status updates are illustrative and are not connected to a municipal backend.</p>
+      <p className="mt-3 text-[11px] leading-5 text-slate-400">{live ? "Live status from the Mangaluru command centre; it updates as crews act." : "This is a seeded or locally saved demo record, not tracked by the command centre."}</p>
     </div>
   </div>;
 }
