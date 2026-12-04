@@ -12,7 +12,7 @@ import {
   Waves,
   X,
 } from "lucide-react";
-import { CATEGORIES, CLOSED, LOCALITIES, type Category, type Report } from "@/lib/domain";
+import { CATEGORIES, CLOSED, LOCALITIES, seedReports, T0, type Category, type Report } from "@/lib/domain";
 import {
   DEFAULT_WARD_BUDGET_INR,
   computeMunicipalBudget,
@@ -50,7 +50,12 @@ interface Preset {
   locality: string;
   severity: number;
   note: string;
+  lat?: number;
+  lng?: number;
 }
+
+// Seed positions do not depend on time, so this pins the demo corroboration onto MNG-1001 inside the 300 m merge radius.
+const MNG_1001 = seedReports(T0).find((r) => r.id === "MNG-1001")!;
 
 // First preset lands on open drain MNG-1001 in Kodialbail and merges as corroboration; others create new reports.
 const PRESETS: Preset[] = [
@@ -60,6 +65,8 @@ const PRESETS: Preset[] = [
     locality: "Kodialbail",
     severity: 5,
     note: "Drain overflowing onto road after rain, knee-deep water near bus stop.",
+    lat: MNG_1001.lat,
+    lng: MNG_1001.lng,
   },
   {
     label: "Pothole cluster",
@@ -258,7 +265,7 @@ export function FieldApp() {
     setResult(null);
     const reporterId = device.current || (device.current = getDeviceId());
     const payload: EvidenceInput = p
-      ? { category: p.category, locality: p.locality, severity: p.severity, note: p.note, reporterId }
+      ? { category: p.category, locality: p.locality, severity: p.severity, note: p.note, lat: p.lat, lng: p.lng, reporterId }
       : { category, locality: loc, severity, note, photo, reporterId };
 
     try {

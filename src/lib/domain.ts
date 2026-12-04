@@ -107,6 +107,12 @@ export interface Report {
   reporterIds?: string[];
   /** Original reporter's trust at last update; drives evidence weight. */
   reporterTrust?: number;
+  /** Immutable identity and trust snapshot for the original report author. */
+  originalReporterId?: string;
+  originalReporterTrust?: number;
+  corroborators?: string[];
+  corroborations?: Corroboration[];
+  effectiveEvidenceTrust?: number;
   rejectedAs?: RejectReason;
   /** Escalation level index into AUTHORITIES, plus the audit trail. */
   escalationLevel?: number;
@@ -116,6 +122,14 @@ export interface Report {
   /** Client send time for field submissions, used to show end-to-end latency. */
   sentAt?: number;
   receivedAt?: number;
+}
+
+export interface Corroboration {
+  deviceId: string;
+  reporterTrust: number;
+  timestamp: number;
+  note: string;
+  evidenceUrl?: string;
 }
 
 type Seed = [Category, string, string, number, number, number, number, number, boolean, Source, string];

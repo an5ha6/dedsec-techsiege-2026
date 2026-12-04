@@ -116,7 +116,7 @@ export function trustLabel(t: number): string {
   return t >= 1.2 ? "Trusted" : t >= 0.8 ? "Standard" : t >= 0.5 ? "Probation" : "Restricted";
 }
 
-const trustOf = (r: Report) => r.reporterTrust ?? 1;
+const trustOf = (r: Report) => r.effectiveEvidenceTrust ?? r.reporterTrust ?? 1;
 
 export interface Quota {
   cap: number;
@@ -142,7 +142,7 @@ export function findDuplicate(reports: Report[], c: Pick<Report, "category" | "l
   for (const r of reports) {
     if (r.category !== c.category || CLOSED.includes(r.status)) continue;
     const d = haversineKm(r.lat, r.lng, c.lat, c.lng);
-    const limit = (r.locality === c.locality ? 2 * radiusM : radiusM) / 1000;
+    const limit = radiusM / 1000;
     if (d <= limit && d < bestD) {
       best = r;
       bestD = d;
@@ -430,10 +430,13 @@ export interface EvidenceInput {
   photo?: string;
   sentAt?: number;
   reporterId: string;
+  lat?: number;
+  lng?: number;
 }
 
 /** Placement of a field report: locality centroid plus a small deterministic offset. */
-export function evidencePoint(e: Pick<EvidenceInput, "locality">, now: number) {
+export function evidencePoint(e: Pick<EvidenceInput, "locality" | "lat" | "lng">, now: number) {
+  if (typeof e.lat === "number" && typeof e.lng === "number") return { lat: e.lat, lng: e.lng };
   const l = locality(e.locality);
   return { lat: l.lat + ((now % 97) / 97 - 0.5) * 0.003, lng: l.lng + ((now % 89) / 89 - 0.5) * 0.003 };
 }
