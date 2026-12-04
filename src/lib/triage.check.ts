@@ -6,7 +6,8 @@ import { GET as reporterGet } from "../app/api/reporter/route";
 import { POST as simulate } from "../app/api/simulate/route";
 import { all, ledger } from "./store";
 import { POST as ledgerPost } from "../app/api/ledger/route";
-import { isFulfilled, ledgerCsv, RTI_REQUESTS, rtiPacket } from "./compliance";
+import { POST as rtiPost } from "../app/api/rti/route";
+import { citizenRtiRequests, isFulfilled, ledgerCsv, RTI_REQUESTS, rtiDaysLeft, rtiPacket } from "./compliance";
 import { citizenStatus, fromServer, toEvidence } from "./citizen-sync";
 import { fallbackRoute, pointAlong } from "./route";
 import { anonymizedRiskFeed, auditLogCsv, evidenceIntegrity, hazardByWard, lensComparison, resolutionTrend, slaBreakdown } from "./analytics";
@@ -280,6 +281,22 @@ async function checkApiInputs() {
     }
     assert.ok(rtiPacket(RTI_REQUESTS[0], lq, ledger(), Date.now()).cases > 0, "Kodialbail drain request matches live cases");
     assert.ok(ledgerCsv(ledger()).startsWith("time_ist,actor,type,action"));
+
+    // Citizen RTI filing: scope is validated, the device ID never reaches the ledger, and a device gets 3 a day.
+    const file = (body: object) => rtiPost(new Request("http://localhost/api/rti", { method: "POST", body: JSON.stringify(body) }));
+    const dev = "dev-rti-check-1";
+    assert.equal((await file({ deviceId: dev, subject: "short" })).status, 400, "RTI subject needs 10+ characters");
+    const filed = await file({ deviceId: dev, subject: "Storm drain repair spend in Kodialbail", localities: ["Kodialbail", "Atlantis"], categories: ["drain", "rocket"] });
+    assert.equal(filed.status, 201);
+    const { id: rtiId } = (await filed.json()) as { id: string };
+    const req = citizenRtiRequests(ledger()).find((r) => r.id === rtiId)!;
+    assert.deepEqual([req.localities, req.categories], [["Kodialbail"], ["drain"]], "unknown wards and categories are dropped");
+    assert.equal(rtiDaysLeft(req, req.receivedAt!), 30);
+    assert.ok(!JSON.stringify(ledger()).includes(dev), "RTI ledger entry carries no device ID");
+    assert.ok(rtiPacket(req, lq, ledger(), Date.now()).cases > 0, "citizen RTI scope matches live cases");
+    await file({ deviceId: dev, subject: "Second request for the same ward" });
+    await file({ deviceId: dev, subject: "Third request for the same ward" });
+    assert.equal((await file({ deviceId: dev, subject: "Fourth request should hit the quota" })).status, 429, "RTI quota is 3 per device per day");
   }
 
   // Stress test adds 500 alerts next to live reports, and RESET removes only those.

@@ -23,6 +23,7 @@ Team workflow and setup for people: `CONTRIBUTING.md`.
 - `src/app/page.tsx` — command center HUD. `src/app/field/page.tsx` — mobile citizen/crew route.
 - `src/app/citizen` — public citizen portal (`src/components/citizen/`). `src/lib/citizen-sync.ts` maps its reports to `POST /api/reports` and back; `src/lib/device.ts` holds the shared device ID and photo downscale.
 - `src/app/api/commander` — POST `{ command }` → filtered queue. `src/app/api/simulate` — POST `{ action: "SEED" | "STRESS_500" | "RESET" }`.
+- `src/app/api/rti` — POST a citizen RTI request (recorded in the ledger as `RTI received`, 3 per device per day).
 - `src/app/api/ledger` — GET/POST the command action ledger (store-recorded, streamed over SSE). `src/lib/analytics.ts` and `src/lib/compliance.ts` — analytics aggregates, exports, RTI packets (sample RTI requests and subscribers are illustrative).
 
 ## Design

@@ -17,6 +17,8 @@ export interface RtiRequest {
   categories?: Category[];
   /** Only cases that were escalated above the Ward Engineer. */
   escalatedOnly?: boolean;
+  /** Set on citizen-filed requests: when the application arrived. */
+  receivedAt?: number;
 }
 
 /** Illustrative sample requests: no real applicants. */
@@ -27,7 +29,18 @@ export const RTI_REQUESTS: RtiRequest[] = [
   { id: "RTI/MCC/2026/0455", subject: "City-wide SLA breaches and escalations", receivedDaysAgo: 2, escalatedOnly: true },
 ];
 
-export const rtiDaysLeft = (r: RtiRequest) => RTI_DAYS - r.receivedDaysAgo;
+export const RTI_RECEIVED = "RTI received";
+
+const receivedAt = (r: RtiRequest, now: number) => r.receivedAt ?? now - r.receivedDaysAgo * DAY;
+export const rtiDaysLeft = (r: RtiRequest, now: number) => RTI_DAYS - Math.floor((now - receivedAt(r, now)) / DAY);
+
+/** Citizen-filed applications, newest first, rebuilt from the ledger (which already streams to every screen). */
+export function citizenRtiRequests(ledger: LedgerEntry[]): RtiRequest[] {
+  return ledger
+    .filter((e) => e.action === RTI_RECEIVED && e.assetId)
+    .map((e) => ({ id: e.assetId!, subject: e.justification, receivedDaysAgo: 0, receivedAt: e.at, localities: e.scope?.localities, categories: e.scope?.categories }))
+    .reverse();
+}
 
 export function rtiScope(r: RtiRequest, queue: Triaged[]): Triaged[] {
   return queue.filter(
@@ -50,9 +63,9 @@ export function rtiPacket(r: RtiRequest, queue: Triaged[], ledger: LedgerEntry[]
   return {
     json: {
       schema: "mng-infra.rti-packet/v1",
-      request: { id: r.id, subject: r.subject, receivedAt: new Date(now - r.receivedDaysAgo * DAY).toISOString().slice(0, 10), statutoryDays: RTI_DAYS },
+      request: { id: r.id, subject: r.subject, receivedAt: new Date(receivedAt(r, now)).toISOString().slice(0, 10), statutoryDays: RTI_DAYS },
       generatedAt: new Date(now).toISOString(),
-      notice: "Prepared from live triage records. Anonymized: no reporter or device identifiers, photos or free-text notes. Sample request is illustrative.",
+      notice: r.receivedAt ? "Prepared from live triage records for a citizen-filed request. Anonymized: no applicant, reporter or device identifiers, photos or free-text notes." : "Prepared from live triage records. Anonymized: no reporter or device identifiers, photos or free-text notes. Sample request is illustrative.",
       summary: {
         cases: cases.length,
         open: cases.filter((t) => !CLOSED.includes(t.status) && t.status !== "rejected").length,

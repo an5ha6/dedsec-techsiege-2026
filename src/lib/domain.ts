@@ -230,6 +230,8 @@ export interface LedgerEntry {
   action: string;
   /** Report ID (MNG-xxxx / SIM-xxx) or RTI request ID. */
   assetId?: string;
+  /** Records requested by a citizen RTI application ("RTI received" entries only). */
+  scope?: { localities?: string[]; categories?: Category[] };
   scoreFrom?: number;
   scoreTo?: number;
   rankFrom?: number;

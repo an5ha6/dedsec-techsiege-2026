@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { ArrowRight, CheckCircle2, Download, FileClock, Gavel, Lock, Radio, ScrollText, ShieldCheck, Siren, Truck } from "lucide-react";
 import { LEDGER_KINDS, type LedgerActor, type LedgerEntry, type LedgerKind } from "@/lib/domain";
 import { anonymizedRiskFeed } from "@/lib/analytics";
-import { isFulfilled, ledgerCsv, RTI_DAYS, RTI_REQUESTS, rtiDaysLeft, rtiPacket, rtiScope, SUBSCRIBERS, ZERO_PII, type RtiRequest } from "@/lib/compliance";
+import { citizenRtiRequests, isFulfilled, ledgerCsv, RTI_DAYS, RTI_REQUESTS, rtiDaysLeft, rtiPacket, rtiScope, SUBSCRIBERS, ZERO_PII, type RtiRequest } from "@/lib/compliance";
 import type { Triaged } from "@/lib/triage";
 import { cn } from "@/lib/utils";
 import { Card, download, ExportButton, Kpi, stamp } from "./analytics-view";
@@ -51,7 +51,9 @@ export function AuditView({
   const rows = useMemo(() => (filter === "ALL" ? ledger : ledger.filter((e) => e.kind === filter)).slice(-SHOW).reverse(), [ledger, filter]);
   const ids = useMemo(() => new Set(queue.map((t) => t.id)), [queue]);
   const last24 = ledger.filter((e) => now - e.at < DAY);
-  const pending = RTI_REQUESTS.filter((r) => !isFulfilled(r.id, ledger)).length;
+  const filed = useMemo(() => citizenRtiRequests(ledger), [ledger]);
+  const requests = [...filed, ...RTI_REQUESTS];
+  const pending = requests.filter((r) => !isFulfilled(r.id, ledger)).length;
 
   function fulfil(r: RtiRequest) {
     const p = rtiPacket(r, queue, ledger, now);
@@ -79,7 +81,7 @@ export function AuditView({
         <Kpi icon={Truck} label="Dispatch Actions" value={counts.DISPATCH} iconTone="text-emerald-400" />
         <Kpi icon={Siren} label="Escalations" value={counts.ESCALATION} iconTone="text-red-400" sub={`${last24.filter((e) => e.actor === "SLA TIMER").length} by SLA timer`} />
         <Kpi icon={Radio} label="Evidence Events" value={counts.EVIDENCE} iconTone="text-sky-400" />
-        <Kpi icon={Gavel} label="RTI Pending" value={`${pending} / ${RTI_REQUESTS.length}`} iconTone="text-amber-400" sub="illustrative" />
+        <Kpi icon={Gavel} label="RTI Pending" value={`${pending} / ${requests.length}`} iconTone="text-amber-400" sub={`${filed.length} citizen-filed · rest illustrative`} />
       </div>
 
       <div className="grid min-h-0 flex-1 grid-cols-[1.6fr_1fr] gap-4">
@@ -109,12 +111,12 @@ export function AuditView({
         </Card>
 
         <div className="grid min-h-0 grid-rows-[1.15fr_1fr] gap-4">
-          <Card title="Civic RTI Request Queue" subtitle={`Illustrative sample requests · ${RTI_DAYS}-day reply window · exports anonymized CSV + JSON`} icon={FileClock}>
+          <Card title="Civic RTI Request Queue" subtitle={`Citizen-filed requests arrive live from /citizen · samples illustrative · ${RTI_DAYS}-day reply window`} icon={FileClock}>
             <ul className="h-full divide-y divide-white/[0.06] overflow-y-auto">
-              {RTI_REQUESTS.map((r) => {
+              {requests.map((r) => {
                 const done = isFulfilled(r.id, ledger);
                 const n = rtiScope(r, queue).length;
-                const left = rtiDaysLeft(r);
+                const left = rtiDaysLeft(r, now);
                 return (
                   <li key={r.id} className="flex items-center gap-4 py-3 first:pt-0">
                     <span className={cn("size-2 shrink-0 rounded-full", done ? "bg-emerald-400" : left <= 7 ? "bg-red-500" : "bg-amber-500")} />
@@ -123,6 +125,7 @@ export function AuditView({
                         {r.subject}
                       </div>
                       <div className="mt-0.5 flex items-center gap-2 text-xs text-zinc-500 tabular-nums">
+                        {r.receivedAt && <span className="rounded-sm border border-sky-400/40 px-1 font-mono text-[10px] tracking-wider text-sky-300">CITIZEN</span>}
                         <span className="font-mono">{r.id}</span>
                         <span>·</span>
                         <span>

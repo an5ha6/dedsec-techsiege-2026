@@ -1,6 +1,7 @@
 // In-memory report store + SSE fan-out, intake hygiene and SLA auto-escalation.
 // shortcut: single Node process, data resets on restart; move to SQLite/Redis if deployed beyond one box.
-import { AUTHORITIES, CATEGORY_LABEL, DAILY_REPORT_CAP, seedLedger, seedReports, type LedgerActor, type LedgerEntry, type LedgerKind, type Report, type Reporter } from "./domain";
+import { AUTHORITIES, CATEGORY_LABEL, DAILY_REPORT_CAP, seedLedger, seedReports, type Category, type LedgerActor, type LedgerEntry, type LedgerKind, type Report, type Reporter } from "./domain";
+import { RTI_DAYS, RTI_RECEIVED } from "./compliance";
 import {
   adjustTrust,
   applyAutoEscalation,
@@ -31,6 +32,9 @@ interface Store {
   ledger: LedgerEntry[];
   ledgerSeq: number;
   seq: number;
+  rtiSeq: number;
+  /** Device ID → filing times, for the RTI quota only; never written to the ledger. */
+  rtiByDevice: Map<string, number[]>;
 }
 
 const SWEEP_MS = 30_000;
@@ -50,6 +54,8 @@ function init(): Store {
     ledger: [],
     ledgerSeq: 1,
     seq: 2001,
+    rtiSeq: 456,
+    rtiByDevice: new Map(),
   };
   s.ledger = seedLedger(seeds);
   s.ledgerSeq = s.ledger.length + 1;
@@ -95,6 +101,25 @@ function position(id: string, now = Date.now()) {
 }
 
 const delta = (a: { score?: number; rank?: number }, b: { score?: number; rank?: number }) => ({ scoreFrom: a.score, scoreTo: b.score, rankFrom: a.rank, rankTo: b.rank });
+
+// ---- Citizen RTI applications ----
+const DAY = 86_400_000;
+export const RTI_DAILY_CAP = 3;
+
+export type RtiFiling =
+  | { kind: "filed"; id: string; receivedAt: number; dueAt: number }
+  | { kind: "quota"; resetAt: number };
+
+/** File an RTI application. Only the subject and record scope reach the ledger; the device ID stays here for the quota. */
+export function fileRti(input: { deviceId: string; subject: string; localities?: string[]; categories?: Category[] }, now = Date.now()): RtiFiling {
+  const recent = (store.rtiByDevice.get(input.deviceId) ?? []).filter((t) => now - t < DAY);
+  if (recent.length >= RTI_DAILY_CAP) return { kind: "quota", resetAt: recent[0] + DAY };
+  store.rtiByDevice.set(input.deviceId, [...recent, now]);
+  const id = `RTI/MCC/${new Date(now).getFullYear()}/${String(store.rtiSeq++).padStart(4, "0")}`;
+  const scope = { ...(input.localities?.length ? { localities: input.localities } : {}), ...(input.categories?.length ? { categories: input.categories } : {}) };
+  record({ at: now, actor: "CITIZEN", kind: "POLICY", action: RTI_RECEIVED, assetId: id, justification: input.subject, scope });
+  return { kind: "filed", id, receivedAt: now, dueAt: now + RTI_DAYS * DAY };
+}
 
 export function broadcastBatch(reports: Report[]) { emit({ type: "snapshot", reports, event: "SIMULATION_BATCH" }); }
 export function replaceReports(reports: Report[]) {
