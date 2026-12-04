@@ -1,6 +1,8 @@
 // Self-check for the priority engine: `npm run check`.
 import assert from "node:assert/strict";
 import { seedReports, T0, type Report } from "./domain";
+import { PATCH, POST } from "../app/api/reports/route";
+import { GET as reporterGet } from "../app/api/reporter/route";
 import {
   adjustTrust,
   applyAutoEscalation,
@@ -25,6 +27,20 @@ const H = 3_600_000;
 const now = T0;
 const seed = seedReports(T0);
 const q = buildQueue(seed, { now });
+
+// Empty and malformed numeric inputs remain bounded and deterministic.
+assert.deepEqual(buildQueue([], { now }), []);
+const malformed = triage({ ...seed[0], condition: Number.NaN, usage: Number.POSITIVE_INFINITY, cascade: -20, severity: Number.NaN, evidenceCount: Number.NaN }, {
+  weights: { condition: Number.NaN, usage: -5, cascade: 0, evidence: 0 },
+  now,
+});
+assert.ok(Number.isFinite(malformed.score) && malformed.score >= 0 && malformed.score <= 100, "malformed factors and weights must not poison score");
+assert.equal(malformed.factors.condition, 0);
+assert.equal(malformed.factors.usage, 0);
+assert.equal(malformed.factors.cascade, 0);
+assert.equal(malformed.factors.evidence, 0);
+const noWeights = triage(seed[0], { weights: { condition: 0, usage: 0, cascade: 0, evidence: 0 }, now });
+assert.equal(noWeights.raw, 0, "zero weights produce a stable zero base score");
 
 // score is 0–100 and breakdown + adjustments explain it
 for (const t of q) {
@@ -138,8 +154,24 @@ assert.deepEqual(parseCommand("focus Kodialbail"), { kind: "focus", locality: "K
 assert.deepEqual(parseCommand("dispatch top critical"), { kind: "dispatch", count: 3 });
 assert.deepEqual(parseCommand("safety first"), { kind: "lens", policy: "safety" });
 assert.deepEqual(parseCommand("escalate overdue"), { kind: "escalate" });
+assert.equal(parseCommand("   ").kind, "unknown", "empty command is handled");
 
-console.log(
-  `triage ok: top=${q[0].id} (${q[0].score}, ${q[0].sla.state}), lone citizen ${lone.score} vs verified ${confirmed.score}, ` +
-    `lens ranks MNG-1016 ${JSON.stringify(r)}, 500 alerts in ${ms.toFixed(1)}ms -> ${cl.length} clusters`,
-);
+async function checkApiInputs() {
+  // Route-handler input validation (no external services or persistent setup required).
+  const badJson = await POST(new Request("http://localhost/api/reports", { method: "POST", body: "{" }));
+  assert.equal(badJson.status, 400, "malformed report JSON is rejected");
+  const badPatch = await PATCH(new Request("http://localhost/api/reports", { method: "PATCH", body: JSON.stringify({ id: "MNG-1001", status: "not-a-status" }) }));
+  assert.equal(badPatch.status, 400, "malformed report status is rejected");
+  const badReporter = await reporterGet(new Request("http://localhost/api/reporter?id=x"));
+  assert.equal(badReporter.status, 400, "malformed reporter id is rejected");
+
+  console.log(
+    `triage ok: top=${q[0].id} (${q[0].score}, ${q[0].sla.state}), lone citizen ${lone.score} vs verified ${confirmed.score}, ` +
+      `lens ranks MNG-1016 ${JSON.stringify(r)}, 500 alerts in ${ms.toFixed(1)}ms -> ${cl.length} clusters`,
+  );
+}
+
+void checkApiInputs().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

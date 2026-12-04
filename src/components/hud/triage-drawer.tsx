@@ -122,6 +122,12 @@ function DecisionPacket({ t, weights, setWeights, lens, setLens, ranks, act, now
   const breaches = (t.escalations ?? []).filter((e) => e.auto).length;
   const defaultReason = t.sla.state === "breached" ? "72 h SLA breached, no closure" : t.sla.state === "at-risk" ? "SLA at risk, crew not on site" : "Public-safety concern raised by control room";
   const ConfIcon = t.confidence >= 0.85 ? ShieldCheck : t.confidence >= 0.6 ? ShieldHalf : ShieldAlert;
+  const factorReason: Record<Factor, string> = {
+    condition: `Asset deterioration: ${t.factors.condition}/100.`,
+    usage: `Estimated traffic or usage load: ${t.factors.usage}/100.`,
+    cascade: `Potential impact on connected services: ${t.factors.cascade}/100.`,
+    evidence: `${t.evidenceCount} report${t.evidenceCount === 1 ? "" : "s"}${t.photo ? ", photo" : ""}${t.verified ? ", field-verified" : ""}; trust-adjusted evidence: ${t.factors.evidence}/100.`,
+  };
 
   return (
     <section className="max-h-[72%] shrink-0 overflow-y-auto border-t border-amber-500/30 bg-[#0b0c10]">
@@ -186,7 +192,10 @@ function DecisionPacket({ t, weights, setWeights, lens, setLens, ranks, act, now
               <tr key={f} className="h-[22px]">
                 <td className="text-zinc-300">
                   <span className="mr-1.5 inline-block size-2 align-middle" style={{ background: FACTOR_COLOR[f] }} />
-                  {FACTOR_LABEL[f]}
+                  {/* hover detail keeps the packet short enough for the action row to stay visible at 1080p */}
+                  <span title={factorReason[f]} className="cursor-help underline decoration-white/20 decoration-dotted underline-offset-2">
+                    {FACTOR_LABEL[f]}
+                  </span>
                 </td>
                 <td className="text-right text-zinc-400">{t.factors[f]}</td>
                 <td className="pl-3">
@@ -217,7 +226,7 @@ function DecisionPacket({ t, weights, setWeights, lens, setLens, ranks, act, now
               </tr>
             ))}
             <tr className="h-6 border-t border-white/10 text-[11px]">
-              <td colSpan={3} className="text-zinc-400">
+              <td colSpan={3} title="Points = factor value × weight ÷ total weight. Base score is then adjusted for confidence, escalation, SLA timing and (Equity-First) ward service gap, rounded and capped at 0–100." className="text-zinc-400">
                 Base {t.raw.toFixed(1)} → priority score
               </td>
               <td className="text-right font-semibold" style={{ color: BAND_COLOR[t.band] }}>

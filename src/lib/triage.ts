@@ -256,17 +256,18 @@ export function triage(r: Report, ctx: Partial<ScoreCtx> = {}): Triaged {
   const now = ctx.now ?? r.createdAt;
   const trust = trustOf(r);
   const factors: Record<Factor, number> = {
-    condition: r.condition,
-    usage: r.usage,
-    cascade: r.cascade,
+    condition: clamp(r.condition),
+    usage: clamp(r.usage),
+    cascade: clamp(r.cascade),
     // reporter trust scales how much citizen evidence counts
     evidence: clamp(Math.round(evidenceScore(r) * (r.source === "citizen" ? trust : 1))),
   };
-  const total = FACTORS.reduce((s, f) => s + Math.max(0, w[f]), 0) || 1;
+  const safeWeights = Object.fromEntries(FACTORS.map((f) => [f, Number.isFinite(w[f]) ? Math.max(0, w[f]) : 0])) as Weights;
+  const total = FACTORS.reduce((s, f) => s + safeWeights[f], 0) || 1;
   const breakdown = {} as Record<Factor, number>;
   let raw = 0;
   for (const f of FACTORS) {
-    const pts = (factors[f] * Math.max(0, w[f])) / total;
+    const pts = (factors[f] * safeWeights[f]) / total;
     breakdown[f] = Math.round(pts * 10) / 10;
     raw += pts;
   }
@@ -510,7 +511,7 @@ export function median(xs: number[]): number {
 }
 
 function clamp(n: number) {
-  return Math.min(100, Math.max(0, n));
+  return Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0;
 }
 
 export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number) {
