@@ -255,15 +255,10 @@ export function triage(r: Report, ctx: Partial<ScoreCtx> = {}): Triaged {
   const w = ctx.weights ?? DEFAULT_WEIGHTS;
   const now = ctx.now ?? r.createdAt;
   const trust = trustOf(r);
-  const rawInputs = {
-    condition: r.condition,
-    usage: r.usage,
-    cascade: r.cascade,
-  };
   const factors: Record<Factor, number> = {
-    condition: clamp(Number.isFinite(rawInputs.condition) ? rawInputs.condition : 0),
-    usage: clamp(Number.isFinite(rawInputs.usage) ? rawInputs.usage : 0),
-    cascade: clamp(Number.isFinite(rawInputs.cascade) ? rawInputs.cascade : 0),
+    condition: clamp(r.condition),
+    usage: clamp(r.usage),
+    cascade: clamp(r.cascade),
     // reporter trust scales how much citizen evidence counts
     evidence: clamp(Math.round(evidenceScore(r) * (r.source === "citizen" ? trust : 1))),
   };

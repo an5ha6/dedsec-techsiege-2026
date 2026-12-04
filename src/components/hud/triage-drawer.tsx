@@ -190,10 +190,12 @@ function DecisionPacket({ t, weights, setWeights, lens, setLens, ranks, act, now
           <tbody>
             {FACTORS.map((f) => (
               <tr key={f} className="h-[22px]">
-                <td className="py-1 text-zinc-300">
+                <td className="text-zinc-300">
                   <span className="mr-1.5 inline-block size-2 align-middle" style={{ background: FACTOR_COLOR[f] }} />
-                  <span>{FACTOR_LABEL[f]}</span>
-                  <span className="block pl-3.5 font-sans text-[10px] leading-tight text-zinc-500">{factorReason[f]}</span>
+                  {/* hover detail keeps the packet short enough for the action row to stay visible at 1080p */}
+                  <span title={factorReason[f]} className="cursor-help underline decoration-white/20 decoration-dotted underline-offset-2">
+                    {FACTOR_LABEL[f]}
+                  </span>
                 </td>
                 <td className="text-right text-zinc-400">{t.factors[f]}</td>
                 <td className="pl-3">
@@ -224,7 +226,7 @@ function DecisionPacket({ t, weights, setWeights, lens, setLens, ranks, act, now
               </tr>
             ))}
             <tr className="h-6 border-t border-white/10 text-[11px]">
-              <td colSpan={3} className="text-zinc-400">
+              <td colSpan={3} title="Points = factor value × weight ÷ total weight. Base score is then adjusted for confidence, escalation, SLA timing and (Equity-First) ward service gap, rounded and capped at 0–100." className="text-zinc-400">
                 Base {t.raw.toFixed(1)} → priority score
               </td>
               <td className="text-right font-semibold" style={{ color: BAND_COLOR[t.band] }}>
@@ -234,9 +236,6 @@ function DecisionPacket({ t, weights, setWeights, lens, setLens, ranks, act, now
           </tbody>
         </table>
       </div>
-      <p className="px-3 pb-2 font-sans text-[10px] leading-relaxed text-zinc-500">
-        Points = factor value × visible weight ÷ total weight. The base score is adjusted for confidence, escalation, SLA timing, and (when enabled) ward service gap, then rounded and capped at 0–100.
-      </p>
 
       {/* Evidence confidence & reporter trust */}
       <div className="mt-2 border-t border-white/5 px-3 py-2">

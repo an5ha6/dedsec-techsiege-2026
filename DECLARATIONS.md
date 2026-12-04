@@ -70,7 +70,7 @@ Replace role labels with teammate names and confirm each person's actual work be
 - No authentication is implemented; the field route is open to devices on the demo LAN.
 - Reporter identity is browser/device storage and can be reset by clearing it; it is not verified identity.
 - Ward service-gap values are illustrative and must not be presented as an official equity index.
-- SLA timing uses the server clock. Seed ages are relative to a fixed demo anchor to make initial states repeatable.
+- SLA timing uses the server clock. Seed ages are relative to server start, so initial SLA states repeat on every demo.
 - Standard map tiles require network connectivity; tile availability and terms are governed by the tile provider.
 
 ## Verification before each checkpoint
