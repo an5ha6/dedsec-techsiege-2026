@@ -32,7 +32,7 @@ Obsidian `#07080A` base, 1px subtle borders, monospace telemetry with `tabular-n
 
 - `npm run dev` — dev server (binds 0.0.0.0 so phones on LAN can open `/field`).
 - `npm run build` — must pass before commit.
-- `npm run check` — triage engine self-check.
+- `npm run check` — triage engine and dispatch feasibility self-checks.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

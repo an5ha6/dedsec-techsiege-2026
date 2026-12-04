@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "check": "tsx src/lib/triage.check.ts"
+    "check": "tsx src/lib/triage.check.ts && tsx src/lib/feasibility.check.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
