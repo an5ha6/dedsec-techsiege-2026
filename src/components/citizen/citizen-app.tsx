@@ -14,6 +14,7 @@ import {
   ClipboardCheck,
   Construction,
   Copy,
+  Droplets,
   Lightbulb,
   MapPin,
   MapPinned,
@@ -22,6 +23,7 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
+  Waves,
 } from "lucide-react";
 import { MOCK_CITIZEN_REPORTS } from "@/data/mockCitizenReports";
 import { ISSUE_TYPES, type CitizenReport, type CitizenStatus, type IssueType } from "@/types/citizen-report";
@@ -29,6 +31,8 @@ import { CityMap, type MapPoint } from "./city-map";
 
 const STORAGE_KEY = "mng-citizen-reports-v1";
 const PHOTO_LIMIT = 1_300_000;
+const DAILY_QUOTA = 50;
+const SEVERITY_NAMES = ["", "Minor", "Low", "Moderate", "Severe", "Critical"] as const;
 const DEFAULT_POINT: MapPoint = {
   x: 30,
   y: 42,
@@ -39,7 +43,11 @@ const DEFAULT_POINT: MapPoint = {
 
 const PLACES: MapPoint[] = [
   DEFAULT_POINT,
+  { x: 28, y: 45, name: "Kodialbail, Mangaluru", latitude: 12.8797, longitude: 74.8389 },
   { x: 59, y: 50, name: "Kankanady Market, Mangaluru", latitude: 12.8724, longitude: 74.8615 },
+  { x: 36, y: 35, name: "Pandeshwar, Mangaluru", latitude: 12.8606, longitude: 74.8379 },
+  { x: 19, y: 58, name: "Lalbagh, Mangaluru", latitude: 12.8862, longitude: 74.8406 },
+  { x: 33, y: 67, name: "Bejai, Mangaluru", latitude: 12.8857, longitude: 74.8517 },
   { x: 24, y: 69, name: "Kadri Park Road, Mangaluru", latitude: 12.8851, longitude: 74.8563 },
   { x: 46, y: 33, name: "Alva's College Main Road, Moodbidri", latitude: 13.0662, longitude: 74.9957 },
   { x: 78, y: 27, name: "Surathkal Junction, Mangaluru", latitude: 13.0068, longitude: 74.7943 },
@@ -47,19 +55,33 @@ const PLACES: MapPoint[] = [
 ];
 
 const ISSUE_META: Record<IssueType, { label: string; plural: string; description: string; Icon: typeof Construction; tone: string; soft: string }> = {
-  Pothole: { label: "Pothole", plural: "Potholes", description: "Road damage and unsafe surfaces", Icon: Construction, tone: "text-orange-600", soft: "bg-orange-50" },
+  Pothole: { label: "Road", plural: "Potholes", description: "Potholes and damaged road surfaces", Icon: Construction, tone: "text-orange-600", soft: "bg-orange-50" },
   Garbage: { label: "Garbage", plural: "Garbage", description: "Overflowing bins and litter", Icon: Trash2, tone: "text-emerald-700", soft: "bg-emerald-50" },
-  Streetlight: { label: "Streetlight", plural: "Streetlights", description: "Broken or unlit street lights", Icon: Lightbulb, tone: "text-amber-600", soft: "bg-amber-50" },
+  Streetlight: { label: "Light", plural: "Streetlights", description: "Broken or unlit streetlights", Icon: Lightbulb, tone: "text-amber-600", soft: "bg-amber-50" },
+  Drain: { label: "Drain", plural: "Drains", description: "Blocked drains and local flooding", Icon: Waves, tone: "text-cyan-700", soft: "bg-cyan-50" },
+  Water: { label: "Water", plural: "Water network", description: "Leaks and water supply issues", Icon: Droplets, tone: "text-sky-700", soft: "bg-sky-50" },
+  Building: { label: "Building", plural: "Public buildings", description: "Issues at public facilities", Icon: Building2, tone: "text-violet-700", soft: "bg-violet-50" },
 };
 
-type View = "home" | "report" | "location" | "review" | "confirmation" | "track" | "resolved";
+const DEMO_EVIDENCE: { name: string; type: IssueType; title: string; description: string; severity: number; place: MapPoint }[] = [
+  { name: "Flooded drain", type: "Drain", title: "Drain overflowing after rain", description: "Water is backing up onto the road and footpath after rainfall.", severity: 5, place: PLACES[1] },
+  { name: "Pothole cluster", type: "Pothole", title: "Pothole cluster on bus route", description: "Several deep potholes are causing two-wheelers to swerve into traffic.", severity: 4, place: DEFAULT_POINT },
+  { name: "Main pipe leak", type: "Water", title: "Water main leaking by the market", description: "Water is flowing from a pipe beside the market road.", severity: 4, place: PLACES[2] },
+  { name: "Lights out", type: "Streetlight", title: "Streetlights out near the underpass", description: "Several lights have been dark since last night near the railway underpass.", severity: 3, place: PLACES[3] },
+  { name: "Clinic roof leak", type: "Building", title: "Roof leak at ward health centre", description: "Rainwater is coming through the roof of a public health facility.", severity: 4, place: PLACES[4] },
+  { name: "Edge washout", type: "Pothole", title: "Road edge washed out", description: "The road shoulder has eroded beside the open drain.", severity: 4, place: PLACES[5] },
+];
 
-function isCitizenReport(value: unknown): value is CitizenReport {
+type View = "home" | "report" | "location" | "review" | "confirmation" | "track" | "resolved";
+type StoredCitizenReport = Omit<CitizenReport, "severity"> & { severity?: number };
+
+function isCitizenReport(value: unknown): value is StoredCitizenReport {
   if (!value || typeof value !== "object") return false;
   const report = value as Record<string, unknown>;
   return typeof report.id === "string" &&
     (ISSUE_TYPES as readonly unknown[]).includes(report.type) &&
     typeof report.title === "string" && typeof report.description === "string" &&
+    (typeof report.severity === "undefined" || (typeof report.severity === "number" && report.severity >= 1 && report.severity <= 5)) &&
     typeof report.locationName === "string" && typeof report.latitude === "number" &&
     typeof report.longitude === "number" &&
     ["reported", "verified", "in-progress", "resolved"].includes(String(report.status)) &&
@@ -82,6 +104,10 @@ function formatDate(date?: string) {
   return parsed.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
 }
 
+function istDayKey(value: string) {
+  return new Date(value).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
 function statusLabel(status: CitizenStatus) {
   return { reported: "Reported", verified: "Verified", "in-progress": "In Progress", resolved: "Resolved" }[status];
 }
@@ -101,8 +127,10 @@ export function CitizenApp() {
   const [view, setView] = useState<View>("home");
   const [reports, setReports] = useState<CitizenReport[]>(MOCK_CITIZEN_REPORTS);
   const [ready, setReady] = useState(false);
+  const [todayKey, setTodayKey] = useState("");
   const [storageWarning, setStorageWarning] = useState("");
   const [issueType, setIssueType] = useState<IssueType>("Pothole");
+  const [severity, setSeverity] = useState(3);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [photoDataUrl, setPhotoDataUrl] = useState<string>();
@@ -126,12 +154,13 @@ export function CitizenApp() {
           const parsed: unknown = JSON.parse(saved);
           if (Array.isArray(parsed)) {
             const valid = parsed.filter(isCitizenReport);
-            setReports(valid.length ? valid : MOCK_CITIZEN_REPORTS);
+            setReports(valid.length ? valid.map((report) => ({ ...report, severity: report.severity ?? 3 })) : MOCK_CITIZEN_REPORTS);
           }
         }
       } catch {
         setStorageWarning("Browser storage is unavailable. Your current report will remain on this device until you close the tab.");
       } finally {
+        setTodayKey(istDayKey(new Date().toISOString()));
         setReady(true);
       }
     }, 0);
@@ -148,6 +177,8 @@ export function CitizenApp() {
   }, [ready, reports]);
 
   const recentReports = useMemo(() => [...reports].sort((a, b) => b.reportedAt.localeCompare(a.reportedAt)), [reports]);
+  const reportsToday = todayKey ? reports.filter((report) => istDayKey(report.reportedAt) === todayKey).length : 0;
+  const quotaRemaining = Math.max(0, DAILY_QUOTA - reportsToday);
   const filteredPlaces = useMemo(() => {
     const query = mapSearch.trim().toLowerCase();
     return query ? PLACES.filter((place) => place.name.toLowerCase().includes(query)) : [];
@@ -155,6 +186,7 @@ export function CitizenApp() {
 
   function beginReport(type: IssueType = "Pothole") {
     setIssueType(type);
+    setSeverity(3);
     setTitle("");
     setDescription("");
     setPhotoDataUrl(undefined);
@@ -256,18 +288,47 @@ export function CitizenApp() {
   }
 
   function submitReport() {
+    if (quotaRemaining <= 0) {
+      setFormError("You have used today's 50-report demo quota. You can track your existing reports below.");
+      setView("report");
+      return;
+    }
     const createdAt = new Date().toISOString();
     const report: CitizenReport = {
       id: nextReportId(reports),
       type: issueType,
       title: title.trim(),
       description: description.trim(),
+      severity,
       locationName: point.name,
       latitude: point.latitude,
       longitude: point.longitude,
       ...(photoDataUrl ? { photoDataUrl } : {}),
       status: "reported",
       reportedAt: createdAt,
+    };
+    setReports((items) => [report, ...items]);
+    setSubmittedReport(report);
+    setCopied(false);
+    setView("confirmation");
+  }
+
+  function submitDemoEvidence(preset: (typeof DEMO_EVIDENCE)[number]) {
+    if (quotaRemaining <= 0) {
+      setStorageWarning("Today's demo report quota is used. Track an existing report or try again tomorrow.");
+      return;
+    }
+    const report: CitizenReport = {
+      id: nextReportId(reports),
+      type: preset.type,
+      title: preset.title,
+      description: preset.description,
+      severity: preset.severity,
+      locationName: preset.place.name,
+      latitude: preset.place.latitude,
+      longitude: preset.place.longitude,
+      status: "reported",
+      reportedAt: new Date().toISOString(),
     };
     setReports((items) => [report, ...items]);
     setSubmittedReport(report);
@@ -301,22 +362,22 @@ export function CitizenApp() {
           <button type="button" onClick={() => setView("home")} className="flex items-center gap-3 text-left" aria-label="MNG Infra home">
             <span className="grid size-10 place-items-center rounded-xl bg-blue-700 text-white shadow-sm shadow-blue-900/20"><Building2 className="size-5" /></span>
             <span className="leading-tight">
-              <span className="block text-[17px] font-extrabold tracking-tight">MNG<span className="text-blue-700">{"//"}</span>INFRA</span>
-              <span className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">Mangaluru Civic Connect</span>
+              <span className="block text-[15px] font-extrabold tracking-tight sm:text-[17px]">MNG<span className="text-blue-700">{"//"}</span>INFRA</span>
+              <span className="hidden text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400 sm:block">Mangaluru Civic Connect</span>
             </span>
           </button>
           <nav className="flex items-center gap-2 sm:gap-3" aria-label="Main navigation">
-            <button type="button" onClick={() => openTracking()} className="rounded-xl px-3 py-2 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-blue-700 sm:px-4">Track Issue</button>
-            <button type="button" onClick={() => beginReport()} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-3.5 py-2.5 text-sm font-semibold text-white shadow-sm shadow-blue-800/20 transition hover:bg-blue-800 sm:px-4"><span className="hidden sm:inline">Report an Issue</span><span className="sm:hidden">Report</span><ArrowRight className="size-4" /></button>
+            <button type="button" onClick={() => openTracking()} className="rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-blue-700 sm:px-4 sm:text-sm"><span className="sm:hidden">Track</span><span className="hidden sm:inline">Track Issue</span></button>
+            <button type="button" onClick={() => beginReport()} className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3 py-2.5 text-xs font-semibold text-white shadow-sm shadow-blue-800/20 transition hover:bg-blue-800 sm:gap-2 sm:px-4 sm:text-sm"><span className="sm:hidden">Report</span><span className="hidden sm:inline">Report an Issue</span><ArrowRight className="size-4" /></button>
           </nav>
         </div>
       </header>
 
       {storageWarning && <div role="status" className="mx-auto mt-3 max-w-7xl px-4 text-xs text-amber-800 sm:px-6 lg:px-8"><span className="rounded-lg bg-amber-50 px-3 py-2">{storageWarning}</span></div>}
 
-      <main className="mx-auto max-w-7xl px-4 pb-16 pt-7 sm:px-6 sm:pt-10 lg:px-8">
+      <main className="mx-auto max-w-7xl px-3 pb-12 pt-5 sm:px-6 sm:pb-16 sm:pt-10 lg:px-8">
         {view === "home" && (
-          <HomeView reports={reports} onReport={beginReport} onTrack={openTracking} />
+          <HomeView reports={reports} quotaRemaining={quotaRemaining} onReport={beginReport} onTrack={openTracking} onDemoEvidence={submitDemoEvidence} />
         )}
 
         {(view === "report" || view === "location" || view === "review") && (
@@ -330,36 +391,48 @@ export function CitizenApp() {
                   <h1 className="mt-2 text-3xl font-extrabold tracking-tight sm:text-[34px]">Report a New Issue</h1>
                   <p className="mt-2 text-sm leading-6 text-slate-500">A few details help the right civic team understand and verify the problem.</p>
                 </div>
+                <QuotaTrustBar remaining={quotaRemaining} />
+                <div className="mt-5"><DemoEvidenceGrid remaining={quotaRemaining} onSelect={submitDemoEvidence} compact /></div>
                 <form onSubmit={handleReportContinue} className="space-y-6">
                   <fieldset>
                     <legend className="mb-3 text-sm font-bold">Issue type</legend>
-                    <div className="grid grid-cols-3 gap-2 sm:gap-3">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
                       {ISSUE_TYPES.map((type) => {
                         const meta = ISSUE_META[type];
                         const active = issueType === type;
                         return <button type="button" key={type} onClick={() => setIssueType(type)} aria-pressed={active} className={`rounded-2xl border p-3 text-left transition sm:p-4 ${active ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100" : "border-slate-200 bg-white hover:border-blue-200 hover:bg-slate-50"}`}>
                           <span className={`grid size-9 place-items-center rounded-xl ${active ? "bg-blue-700 text-white" : `${meta.soft} ${meta.tone}`}`}><meta.Icon className="size-[18px]" /></span>
-                          <span className="mt-3 block text-xs font-bold sm:text-sm">{type}</span>
+                          <span className="mt-3 block text-xs font-bold sm:text-sm">{meta.label}</span>
                         </button>;
                       })}
                     </div>
                   </fieldset>
                   <label className="block">
+                    <span className="mb-2 block text-sm font-bold">Mangaluru ward / locality</span>
+                    <select value={point.name} onChange={(event) => { const place = PLACES.find((candidate) => candidate.name === event.target.value); if (place) setPoint(place); }} className="h-12 w-full rounded-xl border border-slate-200 bg-white px-4 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100">
+                      {PLACES.map((place) => <option key={place.name} value={place.name}>{place.name}</option>)}
+                    </select>
+                  </label>
+                  <label className="block">
                     <span className="mb-2 block text-sm font-bold">Title</span>
                     <input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={90} placeholder="e.g. Big pothole near bus stop" className="h-12 w-full rounded-xl border border-slate-200 bg-white px-4 text-sm outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-100" />
                   </label>
+                  <fieldset>
+                    <legend className="mb-2 text-sm font-bold">Severity <span className="ml-1 font-normal text-slate-400">{severity}/5 · {SEVERITY_NAMES[severity]}</span></legend>
+                    <div className="grid grid-cols-5 gap-2">{[1, 2, 3, 4, 5].map((level) => <button key={level} type="button" onClick={() => setSeverity(level)} aria-pressed={severity === level} className={`h-11 rounded-lg border text-sm font-semibold transition ${severity === level ? "border-blue-600 bg-blue-50 text-blue-800 ring-2 ring-blue-100" : "border-slate-200 bg-white text-slate-600 hover:border-blue-200"}`}>{level}<span className="sr-only"> — {SEVERITY_NAMES[level]}</span></button>)}</div>
+                  </fieldset>
                   <label className="block">
-                    <span className="mb-2 block text-sm font-bold">Description</span>
-                    <textarea value={description} onChange={(event) => setDescription(event.target.value)} maxLength={600} rows={4} placeholder="Please describe the issue, nearby landmark, or any safety concern…" className="w-full resize-y rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm leading-6 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-100" />
-                    <span className="mt-1 block text-right text-xs text-slate-400">{description.length}/600</span>
+                    <span className="mb-2 block text-sm font-bold">Field notes</span>
+                    <textarea value={description} onChange={(event) => setDescription(event.target.value)} maxLength={280} rows={4} placeholder="What is damaged? Since when? Is traffic or hospital access affected?" className="w-full resize-y rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm leading-6 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-100" />
+                    <span className="mt-1 block text-right text-xs text-slate-400">{description.length}/280</span>
                   </label>
                   <div>
-                    <span className="mb-2 block text-sm font-bold">Upload photo <span className="font-normal text-slate-400">(optional)</span></span>
+                    <span className="mb-2 block text-sm font-bold">Photo evidence <span className="font-normal text-slate-400">(optional)</span></span>
                     <label className="flex min-h-28 cursor-pointer items-center gap-4 rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-4 transition hover:border-blue-400 hover:bg-blue-50/50">
                       {photoDataUrl ? <Image src={photoDataUrl} alt="Selected issue preview" width={80} height={80} unoptimized className="size-20 rounded-xl object-cover" /> : <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-white text-blue-700 shadow-sm"><Camera className="size-5" /></span>}
-                      <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{photoDataUrl ? "Photo added" : "Tap to upload photo"}</span><span className="mt-1 block text-xs text-slate-500">JPG or PNG · up to 1.3 MB</span>{photoMessage && <span role="alert" className="mt-1 block text-xs font-medium text-rose-600">{photoMessage}</span>}</span>
+                      <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{photoDataUrl ? "Photo added" : "Take / upload photo"}</span><span className="mt-1 block text-xs text-slate-500">JPG or PNG · up to 1.3 MB</span>{photoMessage && <span role="alert" className="mt-1 block text-xs font-medium text-rose-600">{photoMessage}</span>}</span>
                       <Upload className="size-4 text-slate-400" />
-                      <input type="file" accept="image/*" onChange={(event) => void handlePhoto(event)} className="sr-only" />
+                      <input type="file" accept="image/*" capture="environment" onChange={(event) => void handlePhoto(event)} className="sr-only" />
                     </label>
                     {photoDataUrl && <button type="button" onClick={() => setPhotoDataUrl(undefined)} className="mt-2 text-xs font-semibold text-blue-700 hover:underline">Remove photo</button>}
                   </div>
@@ -410,7 +483,7 @@ export function CitizenApp() {
                     {photoDataUrl ? <Image src={photoDataUrl} alt="Issue evidence" width={900} height={500} unoptimized className="h-56 w-full object-cover" /> : <div className="flex flex-col items-center text-slate-400"><span className="grid size-12 place-items-center rounded-2xl bg-white"><Camera className="size-5" /></span><span className="mt-2 text-xs font-medium">No photo attached</span></div>}
                   </div>
                   <div className="space-y-4 p-4 sm:p-6">
-                    <div className="flex items-start justify-between gap-4"><div><span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700"><IssueIcon type={issueType} />{issueType}</span><h2 className="mt-3 text-xl font-bold">{title}</h2></div><button type="button" onClick={() => setView("report")} className="text-sm font-semibold text-blue-700 hover:underline">Edit</button></div>
+                    <div className="flex items-start justify-between gap-4"><div><span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700"><IssueIcon type={issueType} />{ISSUE_META[issueType].label} · S{severity}</span><h2 className="mt-3 text-xl font-bold">{title}</h2></div><button type="button" onClick={() => setView("report")} className="text-sm font-semibold text-blue-700 hover:underline">Edit</button></div>
                     <p className="whitespace-pre-wrap text-sm leading-6 text-slate-600">{description}</p>
                     <div className="flex items-start gap-2 border-t border-slate-100 pt-4 text-sm"><MapPin className="mt-0.5 size-4 shrink-0 text-blue-700" /><span><span className="block font-semibold">{point.name}</span><span className="mt-0.5 block text-xs text-slate-500">{point.latitude.toFixed(4)}, {point.longitude.toFixed(4)}</span></span><button type="button" onClick={() => setView("location")} className="ml-auto text-sm font-semibold text-blue-700 hover:underline">Edit</button></div>
                   </div>
@@ -451,16 +524,16 @@ export function CitizenApp() {
   );
 }
 
-function HomeView({ reports, onReport, onTrack }: { reports: CitizenReport[]; onReport: (type?: IssueType) => void; onTrack: (id?: string) => void }) {
-  const issueTypes: IssueType[] = ["Pothole", "Garbage", "Streetlight"];
+function HomeView({ reports, quotaRemaining, onReport, onTrack, onDemoEvidence }: { reports: CitizenReport[]; quotaRemaining: number; onReport: (type?: IssueType) => void; onTrack: (id?: string) => void; onDemoEvidence: (preset: (typeof DEMO_EVIDENCE)[number]) => void }) {
+  const issueTypes: IssueType[] = [...ISSUE_TYPES];
   return <>
-    <section className="relative overflow-hidden rounded-[30px] bg-gradient-to-br from-[#102e65] via-[#16468b] to-[#2765c4] px-6 py-10 text-white shadow-[0_22px_70px_-35px_rgba(29,78,216,0.65)] sm:px-10 sm:py-14 lg:px-14 lg:py-[72px]">
+    <section className="relative overflow-hidden rounded-[24px] bg-gradient-to-br from-[#102e65] via-[#16468b] to-[#2765c4] px-5 py-8 text-white shadow-[0_22px_70px_-35px_rgba(29,78,216,0.65)] sm:rounded-[30px] sm:px-10 sm:py-14 lg:px-14 lg:py-[72px]">
       <div className="relative z-10 grid items-center gap-10 lg:grid-cols-[1.12fr_0.88fr]">
         <div className="max-w-xl">
           <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-blue-100"><span className="size-1.5 rounded-full bg-emerald-300" />Mangaluru · Dakshina Kannada</span>
-          <h1 className="mt-6 text-[40px] font-extrabold leading-[1.08] tracking-tight sm:text-[54px]">Report Civic Issues.<br /><span className="text-blue-200">Make Our City Better.</span></h1>
-          <p className="mt-5 max-w-lg text-base leading-7 text-blue-100 sm:text-lg">Report problems like potholes, garbage, or streetlights and track their status in real-time.</p>
-          <div className="mt-8 flex flex-col gap-3 sm:flex-row"><button type="button" onClick={() => onReport()} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-white px-5 text-sm font-bold text-blue-800 shadow-sm transition hover:bg-blue-50">Report an Issue <ArrowRight className="size-4" /></button><button type="button" onClick={() => onTrack()} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/10 px-5 text-sm font-semibold text-white transition hover:bg-white/15"><Search className="size-4" /> Track a Report</button></div>
+          <h1 className="mt-5 text-[34px] font-extrabold leading-[1.08] tracking-tight sm:mt-6 sm:text-[54px]">Report Civic Issues.<br /><span className="text-blue-200">Make Our City Better.</span></h1>
+          <p className="mt-4 max-w-lg text-sm leading-6 text-blue-100 sm:mt-5 sm:text-lg sm:leading-7">Report problems like potholes, garbage, or streetlights and track their status in real-time.</p>
+          <div className="mt-6 flex flex-col gap-2.5 sm:mt-8 sm:flex-row sm:gap-3"><button type="button" onClick={() => onReport()} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-white px-5 text-sm font-bold text-blue-800 shadow-sm transition hover:bg-blue-50">Report an Issue <ArrowRight className="size-4" /></button><button type="button" onClick={() => onTrack()} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/10 px-5 text-sm font-semibold text-white transition hover:bg-white/15"><Search className="size-4" /> Track a Report</button></div>
           <div className="mt-8 flex items-center gap-3 text-xs text-blue-100"><ShieldCheck className="size-4" /><span>No account needed · Your report stays on this device</span></div>
         </div>
         <HeroMapPreview />
@@ -468,9 +541,16 @@ function HomeView({ reports, onReport, onTrack }: { reports: CitizenReport[]; on
       <span aria-hidden="true" className="absolute -right-32 -top-48 size-[500px] rounded-full border border-white/[0.07]" /><span aria-hidden="true" className="absolute -right-8 -top-24 size-[340px] rounded-full border border-white/[0.07]" />
     </section>
 
-    <section className="mt-12 sm:mt-14">
+    <section className="mt-4 sm:mt-5"><QuotaTrustBar remaining={quotaRemaining} /></section>
+
+    <section className="mt-8 sm:mt-10">
+      <div className="flex items-end justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-blue-700 sm:text-xs">1-tap demo evidence</p><h2 className="mt-1 text-lg font-extrabold tracking-tight sm:text-2xl">Try a sample report</h2></div><p className="text-right text-[10px] text-slate-400 sm:text-xs">Saves to this browser</p></div>
+      <div className="mt-3 sm:mt-5"><DemoEvidenceGrid remaining={quotaRemaining} onSelect={onDemoEvidence} /></div>
+    </section>
+
+    <section className="mt-9 sm:mt-14">
       <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end"><div><p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700">Start with a category</p><h2 className="mt-2 text-2xl font-extrabold tracking-tight sm:text-[28px]">What needs attention?</h2></div><p className="text-sm text-slate-500">Choose an issue type to get started</p></div>
-      <div className="mt-5 grid gap-3 sm:grid-cols-3 sm:gap-4">{issueTypes.map((type) => { const meta = ISSUE_META[type]; return <button type="button" key={type} onClick={() => onReport(type)} className="group flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-md sm:p-5"><span className={`grid size-12 shrink-0 place-items-center rounded-2xl ${meta.soft} ${meta.tone}`}><meta.Icon className="size-5" /></span><span className="min-w-0 flex-1"><span className="block font-bold">{meta.plural}</span><span className="mt-1 block text-xs text-slate-500">{meta.description}</span></span><ChevronRight className="size-4 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-blue-700" /></button>; })}</div>
+      <div className="mt-4 grid grid-cols-2 gap-2 sm:mt-5 sm:grid-cols-3 sm:gap-4">{issueTypes.map((type) => { const meta = ISSUE_META[type]; return <button type="button" key={type} onClick={() => onReport(type)} className="group flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-md sm:gap-4 sm:p-5"><span className={`grid size-10 shrink-0 place-items-center rounded-xl sm:size-12 sm:rounded-2xl ${meta.soft} ${meta.tone}`}><meta.Icon className="size-5" /></span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold sm:text-base">{meta.plural}</span><span className="mt-1 hidden text-xs text-slate-500 sm:block">{meta.description}</span></span><ChevronRight className="size-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-blue-700" /></button>; })}</div>
     </section>
 
     <section className="mt-12 grid gap-6 lg:grid-cols-[1fr_310px]">
@@ -478,6 +558,18 @@ function HomeView({ reports, onReport, onTrack }: { reports: CitizenReport[]; on
       <div className="rounded-3xl border border-blue-100 bg-blue-50/70 p-5 sm:p-6"><span className="grid size-10 place-items-center rounded-xl bg-white text-blue-700"><ClipboardCheck className="size-5" /></span><h3 className="mt-4 text-lg font-bold">A simple way to be heard</h3><p className="mt-2 text-sm leading-6 text-slate-600">Add a few details, pin the place, then use your report ID to check the demo status whenever you like.</p><button type="button" onClick={() => onTrack()} className="mt-4 inline-flex items-center gap-1.5 text-sm font-bold text-blue-700 hover:underline">Track an issue <ArrowRight className="size-4" /></button></div>
     </section>
   </>;
+}
+
+function QuotaTrustBar({ remaining }: { remaining: number }) {
+  const used = DAILY_QUOTA - remaining;
+  return <div className="grid grid-cols-2 divide-x divide-slate-200 rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div className="p-3.5 sm:p-4"><p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">Daily quota</p><p className="mt-1 text-sm font-extrabold text-slate-800 sm:text-base">{remaining}/{DAILY_QUOTA} <span className="text-xs font-medium text-slate-500">left today</span></p><div className="mt-2 h-1 overflow-hidden rounded-full bg-slate-100"><span className="block h-full rounded-full bg-blue-600" style={{ width: `${Math.min(100, (used / DAILY_QUOTA) * 100)}%` }} /></div></div>
+    <div className="p-3.5 sm:p-4"><p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">Reporter trust</p><p className="mt-1 text-sm font-extrabold text-slate-800 sm:text-base">Standard <span className="font-mono text-xs font-semibold text-slate-500">· 1.00×</span></p><p className="mt-1 text-[10px] text-slate-400">Local demo profile</p></div>
+  </div>;
+}
+
+function DemoEvidenceGrid({ remaining, onSelect, compact = false }: { remaining: number; onSelect: (preset: (typeof DEMO_EVIDENCE)[number]) => void; compact?: boolean }) {
+  return <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">{DEMO_EVIDENCE.map((preset) => { const meta = ISSUE_META[preset.type]; return <button type="button" key={preset.name} disabled={remaining === 0} onClick={() => onSelect(preset)} className={`group flex items-center gap-2.5 border border-slate-200 bg-white text-left shadow-sm transition hover:border-blue-300 hover:bg-blue-50/40 disabled:cursor-not-allowed disabled:opacity-50 ${compact ? "min-h-[58px] rounded-lg p-2.5 sm:rounded-xl" : "min-h-[68px] rounded-xl p-3 sm:min-h-[78px] sm:rounded-2xl sm:p-4"}`}><span className={`grid size-8 shrink-0 place-items-center rounded-lg ${meta.soft} ${meta.tone} sm:size-9`}><meta.Icon className="size-4" /></span><span className="min-w-0"><span className="block truncate text-[11px] font-bold sm:text-sm">{preset.name}</span><span className="mt-0.5 block truncate text-[9px] text-slate-500 sm:text-xs">{preset.place.name.split(",")[0]} · S{preset.severity}</span></span><ArrowRight className="ml-auto hidden size-3.5 shrink-0 text-blue-600 group-hover:block" /></button>; })}</div>;
 }
 
 function HeroMapPreview() {
@@ -500,7 +592,7 @@ function BackButton({ onClick }: { onClick: () => void }) {
 }
 
 function PrimaryButton({ children, onClick, type = "button", disabled = false }: { children: ReactNode; onClick?: () => void; type?: "button" | "submit"; disabled?: boolean }) {
-  return <button type={type} disabled={disabled} onClick={onClick} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-3 text-sm font-bold text-white shadow-sm shadow-blue-900/15 transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">{children}</button>;
+  return <button type={type} disabled={disabled} onClick={onClick} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-3 text-sm font-bold text-white shadow-sm shadow-blue-900/15 transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto">{children}</button>;
 }
 
 function IssueIcon({ type }: { type: IssueType }) {
@@ -520,7 +612,7 @@ function ConfirmationView({ report, copied, onCopy, onTrack, onHome }: { report:
     <div className="mt-8 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7"><p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">Your report ID</p><div className="mt-3 flex items-center justify-center gap-2 rounded-xl border border-blue-100 bg-blue-50 px-3 py-4"><span className="font-mono text-xl font-bold tracking-wide text-blue-800 sm:text-2xl">#{report.id}</span><button type="button" onClick={onCopy} aria-label="Copy report ID" className="grid size-9 place-items-center rounded-lg bg-white text-blue-700 hover:bg-blue-100">{copied ? <CheckCircle2 className="size-4 text-emerald-600" /> : <Copy className="size-4" />}</button></div><p role="status" className="mt-2 min-h-4 text-xs text-emerald-700">{copied ? "Copied to clipboard" : "Keep this ID to track your report"}</p>
       <div className="mt-5 flex flex-col gap-2 sm:flex-row"><PrimaryButton onClick={onTrack}>Track Status <ArrowRight className="size-4" /></PrimaryButton><button type="button" onClick={onHome} className="min-h-12 rounded-xl border border-slate-200 px-5 py-3 text-sm font-bold text-slate-700 transition hover:border-blue-200 hover:bg-blue-50">Back to Home</button></div>
     </div>
-    <p className="mt-4 text-xs text-slate-400">{report.type} · {report.locationName}</p>
+    <p className="mt-4 text-xs text-slate-400">{ISSUE_META[report.type].label} · Severity {report.severity ?? 3}/5 · {report.locationName}</p>
   </section>;
 }
 
@@ -532,7 +624,7 @@ function TrackingCard({ report, onResolved }: { report: CitizenReport; onResolve
     { label: "Resolved", date: report.resolvedAt, active: Boolean(report.resolvedAt) },
   ];
   return <div className="mt-6 overflow-hidden rounded-2xl border border-slate-200">
-    <div className="flex flex-col gap-4 bg-slate-50 p-4 sm:flex-row sm:items-start sm:justify-between sm:p-5"><div className="min-w-0"><span className="font-mono text-xs font-bold tracking-wide text-slate-500">#{report.id}</span><h2 className="mt-1 text-lg font-bold">{report.title}</h2><p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500"><MapPin className="size-3.5" />{report.locationName}</p></div><StatusPill status={report.status} /></div>
+    <div className="flex flex-col gap-3 bg-slate-50 p-4 sm:flex-row sm:items-start sm:justify-between sm:p-5"><div className="min-w-0"><span className="font-mono text-xs font-bold tracking-wide text-slate-500">#{report.id}</span><h2 className="mt-1 text-lg font-bold">{report.title}</h2><p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500"><MapPin className="size-3.5" />{report.locationName}</p><p className="mt-1 text-[11px] font-medium text-slate-500">{ISSUE_META[report.type].label} · Severity {report.severity ?? 3}/5</p></div><StatusPill status={report.status} /></div>
     <div className="p-4 sm:p-6"><div className="flex items-center justify-between border-b border-slate-100 pb-4"><div><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Current status</p><p className="mt-1 text-sm font-bold">{statusLabel(report.status)}</p></div><span className={`grid size-10 place-items-center rounded-xl ${ISSUE_META[report.type].soft} ${ISSUE_META[report.type].tone}`}><IssueIcon type={report.type} /></span></div>
       <ol className="mt-5 space-y-0">{steps.map((step, index) => <li key={step.label} className="relative flex min-h-[66px] gap-3">{index < steps.length - 1 && <span aria-hidden="true" className={`absolute left-[14px] top-8 h-[calc(100%-1rem)] w-px ${step.active && steps[index + 1].active ? "bg-emerald-300" : "bg-slate-200"}`} />}<span className={`z-10 grid size-[30px] shrink-0 place-items-center rounded-full ${step.active ? "bg-emerald-100 text-emerald-700" : "border border-slate-200 bg-white text-slate-300"}`}>{step.active ? <Check className="size-4" strokeWidth={2.5} /> : <Circle className="size-3" />}</span><span className="pt-0.5"><span className={`block text-sm font-semibold ${step.active ? "text-slate-800" : "text-slate-400"}`}>{step.label}</span><span className="mt-0.5 block text-xs text-slate-500">{step.active ? formatDate(step.date) : "Awaiting update"}</span></span></li>)}</ol>
       {report.status === "resolved" && <button type="button" onClick={onResolved} className="mt-2 inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-800">View resolution summary <ArrowRight className="size-4" /></button>}
@@ -543,6 +635,6 @@ function TrackingCard({ report, onResolved }: { report: CitizenReport; onResolve
 
 function ResolvedView({ report, onHome, onTrack }: { report: CitizenReport; onHome: () => void; onTrack: () => void }) {
   return <section className="mx-auto max-w-2xl py-8 text-center sm:py-14"><span className="mx-auto grid size-[68px] place-items-center rounded-full bg-emerald-100 text-emerald-700 ring-8 ring-emerald-50"><Check className="size-8" strokeWidth={3} /></span><p className="mt-7 text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">Community update</p><h1 className="mt-2 text-3xl font-extrabold tracking-tight sm:text-4xl">Issue Resolved!</h1><p className="mt-3 text-sm leading-6 text-slate-500">The reported issue has been fixed.</p>
-    <div className="mt-8 rounded-3xl border border-slate-200 bg-white p-5 text-left shadow-sm sm:p-7"><p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">Resolution summary</p><div className="mt-4 flex items-center gap-3"><span className={`grid size-11 place-items-center rounded-xl ${ISSUE_META[report.type].soft} ${ISSUE_META[report.type].tone}`}><IssueIcon type={report.type} /></span><span><span className="block text-xs text-slate-400">Report ID</span><span className="font-mono text-sm font-bold text-slate-800">#{report.id}</span></span></div><div className="mt-5 grid gap-4 border-t border-slate-100 pt-5 sm:grid-cols-2"><div><p className="text-xs text-slate-400">Issue type</p><p className="mt-1 text-sm font-semibold">{report.type}</p></div><div><p className="text-xs text-slate-400">Resolved on</p><p className="mt-1 text-sm font-semibold">{formatDate(report.resolvedAt)}</p></div><div className="sm:col-span-2"><p className="text-xs text-slate-400">Location</p><p className="mt-1 text-sm font-semibold">{report.locationName}</p></div></div><div className="mt-6 flex flex-col gap-2 sm:flex-row"><PrimaryButton onClick={onHome}>Back to Home <ArrowRight className="size-4" /></PrimaryButton><button type="button" onClick={onTrack} className="min-h-12 rounded-xl border border-slate-200 px-5 py-3 text-sm font-bold text-slate-700 hover:border-blue-200 hover:bg-blue-50">Track another issue</button></div></div>
+    <div className="mt-8 rounded-3xl border border-slate-200 bg-white p-5 text-left shadow-sm sm:p-7"><p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">Resolution summary</p><div className="mt-4 flex items-center gap-3"><span className={`grid size-11 place-items-center rounded-xl ${ISSUE_META[report.type].soft} ${ISSUE_META[report.type].tone}`}><IssueIcon type={report.type} /></span><span><span className="block text-xs text-slate-400">Report ID</span><span className="font-mono text-sm font-bold text-slate-800">#{report.id}</span></span></div><div className="mt-5 grid gap-4 border-t border-slate-100 pt-5 sm:grid-cols-2"><div><p className="text-xs text-slate-400">Issue type</p><p className="mt-1 text-sm font-semibold">{ISSUE_META[report.type].label}</p></div><div><p className="text-xs text-slate-400">Resolved on</p><p className="mt-1 text-sm font-semibold">{formatDate(report.resolvedAt)}</p></div><div><p className="text-xs text-slate-400">Severity</p><p className="mt-1 text-sm font-semibold">{report.severity ?? 3}/5 · {SEVERITY_NAMES[report.severity ?? 3]}</p></div><div className="sm:col-span-2"><p className="text-xs text-slate-400">Location</p><p className="mt-1 text-sm font-semibold">{report.locationName}</p></div></div><div className="mt-6 flex flex-col gap-2 sm:flex-row"><PrimaryButton onClick={onHome}>Back to Home <ArrowRight className="size-4" /></PrimaryButton><button type="button" onClick={onTrack} className="min-h-12 rounded-xl border border-slate-200 px-5 py-3 text-sm font-bold text-slate-700 hover:border-blue-200 hover:bg-blue-50">Track another issue</button></div></div>
   </section>;
 }
