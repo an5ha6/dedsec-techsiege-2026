@@ -6,8 +6,9 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
   {
     title: "AI tools used",
     rows: [
-      ["Development tooling", "— team to declare —"],
-      ["In-product AI", "AI Commander uses a local deterministic intent parser (no model call, works offline)"],
+      ["Models / services", "No model or AI service is called by the running app. The AI Commander label uses a local deterministic command parser."],
+      ["Development tools", "Team must confirm and list any AI models or tools used during development before each evaluation."],
+      ["Human review", "Team review is required for the scoring policy, seeded data, declarations, and demo outputs; record reviewer names and changes in DECLARATIONS.md."],
     ],
   },
   {
@@ -23,8 +24,9 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
     title: "Architecture",
     rows: [
       ["Frontend", "Next.js App Router, TypeScript, Tailwind, shadcn/ui, Lucide, Leaflet (canvas renderer)"],
-      ["Priority engine", "src/lib/triage.ts: weighted 0–100 score = condition + usage + cascading risk + citizen evidence"],
+      ["Priority engine", "Weighted condition, usage, cascading risk, and citizen-evidence points; source confidence and operational adjustments are shown in the decision packet."],
       ["Field route", "/field posts evidence → /api/reports → SSE /api/stream → command center"],
+      ["Pre-existing / generic", "Project scaffolding and the reusable shadcn/ui-style primitives in src/components/ui; project-specific screens and triage logic are maintained in this repository."],
     ],
   },
   {
@@ -52,12 +54,19 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
     ],
   },
   {
+    title: "Evaluation readiness",
+    rows: [
+      ["Checkpoints", "Before 5 PM, 11 PM, 5 AM, and 11 AM: update DECLARATIONS.md, run npm run check and npm run build, and manually walk through /, /field, report intake, and live updates."],
+      ["API / data review", "No external data API is required. OpenStreetMap standard tiles require network access; the map falls back to an offline grid. Verify any dataset or service added by teammates."],
+    ],
+  },
+  {
     title: "Member ownership",
     rows: [
-      ["Member 1", "Priority engine & data model"],
-      ["Member 2", "Command center HUD & map"],
-      ["Member 3", "Field route & SSE"],
-      ["Member 4", "Pitch, declarations, demo script"],
+      ["Member 1", "Priority engine & data model — replace with contributor name and confirm scope."],
+      ["Member 2", "Command center HUD & map — replace with contributor name and confirm scope."],
+      ["Member 3", "Field route & SSE — replace with contributor name and confirm scope."],
+      ["Member 4", "Pitch, declarations, demo script — replace with contributor name and confirm scope."],
     ],
   },
 ];

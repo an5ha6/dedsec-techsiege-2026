@@ -122,6 +122,12 @@ function DecisionPacket({ t, weights, setWeights, lens, setLens, ranks, act, now
   const breaches = (t.escalations ?? []).filter((e) => e.auto).length;
   const defaultReason = t.sla.state === "breached" ? "72 h SLA breached, no closure" : t.sla.state === "at-risk" ? "SLA at risk, crew not on site" : "Public-safety concern raised by control room";
   const ConfIcon = t.confidence >= 0.85 ? ShieldCheck : t.confidence >= 0.6 ? ShieldHalf : ShieldAlert;
+  const factorReason: Record<Factor, string> = {
+    condition: `Asset deterioration: ${t.factors.condition}/100.`,
+    usage: `Estimated traffic or usage load: ${t.factors.usage}/100.`,
+    cascade: `Potential impact on connected services: ${t.factors.cascade}/100.`,
+    evidence: `${t.evidenceCount} report${t.evidenceCount === 1 ? "" : "s"}${t.photo ? ", photo" : ""}${t.verified ? ", field-verified" : ""}; trust-adjusted evidence: ${t.factors.evidence}/100.`,
+  };
 
   return (
     <section className="max-h-[72%] shrink-0 overflow-y-auto border-t border-amber-500/30 bg-[#0b0c10]">
@@ -184,9 +190,10 @@ function DecisionPacket({ t, weights, setWeights, lens, setLens, ranks, act, now
           <tbody>
             {FACTORS.map((f) => (
               <tr key={f} className="h-[22px]">
-                <td className="text-zinc-300">
+                <td className="py-1 text-zinc-300">
                   <span className="mr-1.5 inline-block size-2 align-middle" style={{ background: FACTOR_COLOR[f] }} />
-                  {FACTOR_LABEL[f]}
+                  <span>{FACTOR_LABEL[f]}</span>
+                  <span className="block pl-3.5 font-sans text-[10px] leading-tight text-zinc-500">{factorReason[f]}</span>
                 </td>
                 <td className="text-right text-zinc-400">{t.factors[f]}</td>
                 <td className="pl-3">
@@ -227,6 +234,9 @@ function DecisionPacket({ t, weights, setWeights, lens, setLens, ranks, act, now
           </tbody>
         </table>
       </div>
+      <p className="px-3 pb-2 font-sans text-[10px] leading-relaxed text-zinc-500">
+        Points = factor value × visible weight ÷ total weight. The base score is adjusted for confidence, escalation, SLA timing, and (when enabled) ward service gap, then rounded and capped at 0–100.
+      </p>
 
       {/* Evidence confidence & reporter trust */}
       <div className="mt-2 border-t border-white/5 px-3 py-2">
