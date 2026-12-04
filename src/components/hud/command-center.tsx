@@ -1,12 +1,13 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { Activity, Check, Copy, FileText, Globe, Radio, Smartphone, Terminal, Zap } from "lucide-react";
+import { Activity, BarChart3, Check, Copy, FileText, Globe, Map as MapIcon, Radio, Smartphone, Terminal, Zap } from "lucide-react";
 import { CATEGORY_LABEL, CLOSED, TOTAL_CREWS, locality, type Category, type Report } from "@/lib/domain";
 import { applyPatch, buildQueue, cluster, DEFAULT_WEIGHTS, FACTOR_LABEL, generateAlerts, lensRanks, median, parseCommand, POLICIES, type Patch, type PolicyId, type Weights } from "@/lib/triage";
 import { patchReport, useReports } from "@/lib/use-reports";
 import { cn } from "@/lib/utils";
 import { TacticalMap, type CrewRoute, type Tiles } from "./tactical-map";
 import { OpticalFeed } from "./optical-feed";
+import { AnalyticsView } from "./analytics-view";
 import { TriageDrawer, type LensId } from "./triage-drawer";
 import { Declarations } from "./declarations";
 
@@ -32,6 +33,7 @@ export function CommandCenter() {
   const [lan, setLan] = useState<string>("");
   const [pub, setPub] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [view, setView] = useState<"map" | "intel">("map");
   const [decl, setDecl] = useState(false);
   const [clock, setClock] = useState("");
 
@@ -188,6 +190,25 @@ export function CommandCenter() {
           MNG<span className="text-amber-500">{"//"}</span>INFRA
         </div>
 
+        <div role="tablist" aria-label="Command center view" className="flex h-8 shrink-0 border border-white/10 font-mono text-[10px] tracking-wider">
+          {(
+            [
+              ["map", "TACTICAL MAP", MapIcon],
+              ["intel", "ANALYTICS & INTEL", BarChart3],
+            ] as const
+          ).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={view === id}
+              onClick={() => setView(id)}
+              className={cn("flex items-center gap-1.5 px-2.5", view === id ? "bg-amber-500/15 text-amber-300" : "text-zinc-500 hover:text-zinc-200")}
+            >
+              <Icon className="size-3.5" /> {label}
+            </button>
+          ))}
+        </div>
+
         <form onSubmit={run} className="flex h-8 max-w-xl flex-1 items-center gap-2 border border-white/10 bg-white/[0.02] px-2 focus-within:border-amber-500/50">
           <Terminal className="size-3.5 text-amber-500" />
           <input
@@ -244,7 +265,12 @@ export function CommandCenter() {
         </button>
       </header>
 
-      {/* Map + drawer */}
+      {/* Map + drawer, or the analytics view */}
+      {view === "intel" ? (
+        <main className="flex min-h-0 flex-1">
+          <AnalyticsView queue={fullQueue} reports={allReports} now={now} simulated={!!sim} />
+        </main>
+      ) : (
       <main className="flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1">
           <TacticalMap items={fullQueue} clusters={clusters} selectedId={selected?.id ?? null} onSelect={select} focus={focus} pingId={last?.report.id ?? null} onTiles={setTiles} routes={routes} />
@@ -289,6 +315,7 @@ export function CommandCenter() {
           act={act}
         />
       </main>
+      )}
 
       {/* Telemetry strip */}
       <footer className="grid h-[68px] shrink-0 grid-cols-7 border-t border-white/10 font-mono">

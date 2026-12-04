@@ -7,6 +7,7 @@ import { POST as simulate } from "../app/api/simulate/route";
 import { all } from "./store";
 import { citizenStatus, fromServer, toEvidence } from "./citizen-sync";
 import { fallbackRoute, pointAlong } from "./route";
+import { anonymizedRiskFeed, auditLogCsv, evidenceIntegrity, hazardByWard, lensComparison, slaBreakdown } from "./analytics";
 import {
   adjustTrust,
   applyAutoEscalation,
@@ -218,6 +219,31 @@ async function checkApiInputs() {
   assert.equal(back.type, "Pothole");
   assert.equal(back.status, "reported");
   assert.equal(citizenStatus("stabilized"), "in-progress");
+
+  // Analytics over the live store (it now holds citizen reports with device IDs).
+  {
+    const live = all();
+    const lq = buildQueue(live, { now: Date.now() });
+    const feed = JSON.stringify(anonymizedRiskFeed(lq, Date.now()));
+    for (const r of live) for (const id of [...(r.reporterIds ?? []), r.originalReporterId ?? ""].filter(Boolean)) assert.ok(!feed.includes(id), `risk feed leaks device id ${id}`);
+    for (const key of ["reporterIds", "originalReporterId", "corroborators", "corroborations", "photo", "note"]) assert.ok(!feed.includes(`"${key}"`), `risk feed carries ${key}`);
+    const csv = auditLogCsv(lq);
+    assert.ok(csv.startsWith("time_ist,event,report_id"));
+    for (const r of live) for (const id of r.reporterIds ?? []) assert.ok(!csv.includes(id), "audit CSV leaks device id");
+    const sla = slaBreakdown(lq);
+    const slaActive = lq.filter((t) => ["ok", "at-risk", "breached"].includes(t.sla.state)).length;
+    assert.equal(sla.rows.reduce((s, r) => s + r.ok + r.atRisk + r.breached, 0), slaActive, "SLA breakdown counts every live SLA item");
+    const hz = hazardByWard(lq, 99);
+    assert.equal(hz.reduce((s, w) => s + w.total, 0), lq.filter((t) => !["resolved", "rejected"].includes(t.status)).length);
+    const top4 = hazardByWard(lq, 4);
+    const corridorsOpen = new Set(hz.filter((w) => w.corridor).map((w) => w.locality));
+    assert.ok(top4.length <= Math.max(4, corridorsOpen.size) && [...corridorsOpen].every((c) => top4.some((w) => w.locality === c)), "corridor wards always stay on the hazard chart");
+    const ev = evidenceIntegrity(live);
+    assert.equal(ev.verified + ev.corroborated + ev.single + ev.flaggedDuplicate + ev.flaggedFalse, live.length);
+    const lenses = lensComparison(live, Date.now(), 1_500_000);
+    assert.equal(lenses.length, 3);
+    for (const l of lenses) assert.ok(l.fundedCostInr <= 1_500_000 || l.utilizationPct === 100);
+  }
 
   // Stress test adds 500 alerts next to live reports, and RESET removes only those.
   const before = all().length;

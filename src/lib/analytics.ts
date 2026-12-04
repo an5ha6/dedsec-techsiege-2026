@@ -1,0 +1,216 @@
+// Analytics & intel: pure aggregations over the live queue, plus anonymized exports.
+import { AUTHORITIES, CATEGORIES, CLOSED, locality, type Category, type Report } from "./domain";
+import { planBudgetAllocation } from "./feasibility";
+import { buildQueue, POLICIES, type PolicyId, type Triaged } from "./triage";
+
+/** High-accident / flood corridors called out on the hazard chart. */
+export const CORRIDORS = ["Kodialbail", "Padil", "Kankanady", "Hampankatta"];
+
+const open = (t: Triaged) => !CLOSED.includes(t.status) && t.status !== "rejected";
+
+// ---- 1. Hazard frequency by ward & category ----
+export interface WardHazard {
+  locality: string;
+  ward: number;
+  total: number;
+  byCategory: Record<Category, number>;
+  meanScore: number;
+  critical: number;
+  corridor: boolean;
+}
+
+export function hazardByWard(queue: Triaged[], limit = 12): WardHazard[] {
+  const rows = new Map<string, WardHazard>();
+  for (const t of queue.filter(open)) {
+    const row = rows.get(t.locality) ?? {
+      locality: t.locality,
+      ward: locality(t.locality).ward,
+      total: 0,
+      byCategory: Object.fromEntries(CATEGORIES.map((c) => [c, 0])) as Record<Category, number>,
+      meanScore: 0,
+      critical: 0,
+      corridor: CORRIDORS.includes(t.locality),
+    };
+    row.meanScore = (row.meanScore * row.total + t.score) / (row.total + 1);
+    row.total++;
+    row.byCategory[t.category]++;
+    if (t.band === "critical") row.critical++;
+    rows.set(t.locality, row);
+  }
+  const ranked = [...rows.values()]
+    .map((r) => ({ ...r, meanScore: Math.round(r.meanScore) }))
+    .sort((a, b) => b.total * b.meanScore - a.total * a.meanScore);
+  // Corridors always stay on the chart, even when a stress test floods the top ranks.
+  const pinned = ranked.filter((r, i) => r.corridor && i >= limit);
+  const keep = new Set([...ranked.slice(0, limit - pinned.length), ...pinned]);
+  return ranked.filter((r) => keep.has(r));
+}
+
+// ---- 2. 72 h SLA & escalation breakdown ----
+export interface SlaRow {
+  authority: string;
+  ok: number;
+  atRisk: number;
+  breached: number;
+}
+
+export function slaBreakdown(queue: Triaged[]): { rows: SlaRow[]; met: number; missed: number; noSla: number } {
+  const rows: SlaRow[] = AUTHORITIES.map((a) => ({ authority: a, ok: 0, atRisk: 0, breached: 0 }));
+  let met = 0;
+  let missed = 0;
+  let noSla = 0;
+  for (const t of queue) {
+    if (t.status === "rejected") continue;
+    const s = t.sla.state;
+    if (s === "met") met++;
+    else if (s === "missed") missed++;
+    else if (s === "none") noSla += open(t) ? 1 : 0;
+    else {
+      const row = rows[Math.min(t.escalationLevel ?? 0, rows.length - 1)];
+      if (s === "ok") row.ok++;
+      else if (s === "at-risk") row.atRisk++;
+      else row.breached++;
+    }
+  }
+  return { rows, met, missed, noSla };
+}
+
+// ---- 3. Policy lens budget & risk trade-off ----
+export interface LensPlan {
+  id: PolicyId;
+  label: string;
+  funded: number;
+  open: number;
+  fundedCostInr: number;
+  utilizationPct: number;
+  criticalFunded: number;
+  criticalOpen: number;
+  /** Sum of cascade-risk index across funded items, as a share of all open cascade risk. */
+  riskCoveredPct: number;
+  top: string[];
+}
+
+export function lensComparison(reports: Report[], now: number, budgetInr: number): LensPlan[] {
+  return POLICIES.map((p) => {
+    const q = buildQueue(reports, { weights: p.weights, equity: p.equity, now }).filter(open);
+    const plan = planBudgetAllocation(q, budgetInr);
+    const funded = new Set(plan.fundedIds);
+    const risk = (xs: Triaged[]) => xs.reduce((s, t) => s + t.cascade, 0);
+    const crit = q.filter((t) => t.band === "critical");
+    return {
+      id: p.id,
+      label: p.label,
+      funded: funded.size,
+      open: q.length,
+      fundedCostInr: plan.fundedCostInr,
+      utilizationPct: plan.utilizationPct,
+      criticalFunded: crit.filter((t) => funded.has(t.id)).length,
+      criticalOpen: crit.length,
+      riskCoveredPct: Math.round((risk(q.filter((t) => funded.has(t.id))) / Math.max(1, risk(q))) * 100),
+      top: q.filter((t) => funded.has(t.id)).slice(0, 3).map((t) => t.id),
+    };
+  });
+}
+
+// ---- 4. Evidence integrity & anti-gaming ----
+export interface Integrity {
+  verified: number;
+  corroborated: number;
+  single: number;
+  mergedSubmissions: number;
+  flaggedDuplicate: number;
+  flaggedFalse: number;
+  lowTrust: number;
+}
+
+export function evidenceIntegrity(reports: Report[]): Integrity {
+  const out: Integrity = { verified: 0, corroborated: 0, single: 0, mergedSubmissions: 0, flaggedDuplicate: 0, flaggedFalse: 0, lowTrust: 0 };
+  for (const r of reports) {
+    out.mergedSubmissions += Math.max(0, (r.reporterIds?.length ?? 1) - 1);
+    if (r.status === "rejected") {
+      if (r.rejectedAs === "false") out.flaggedFalse++;
+      else out.flaggedDuplicate++;
+      continue;
+    }
+    if (r.source === "citizen" && (r.effectiveEvidenceTrust ?? r.reporterTrust ?? 1) < 0.8) out.lowTrust++;
+    if (r.verified) out.verified++;
+    else if (r.evidenceCount >= 2) out.corroborated++;
+    else out.single++;
+  }
+  return out;
+}
+
+// ---- Exports ----
+const round3 = (n: number) => Math.round(n * 1000) / 1000;
+const mean = (xs: number[]) => (xs.length ? Math.round((xs.reduce((s, x) => s + x, 0) / xs.length) * 10) / 10 : 0);
+
+/**
+ * Ward-level risk feed for audits, insurers and logistics risk APIs. Built from an allow-list of fields,
+ * so reporter/device IDs, corroborator lists, photos and free-text notes can never leak into it.
+ * Incident points are rounded to 3 decimals (about 100 m).
+ */
+export function anonymizedRiskFeed(queue: Triaged[], now: number) {
+  const active = queue.filter(open);
+  const wards = [...new Set(active.map((t) => t.locality))].map((name) => {
+    const xs = active.filter((t) => t.locality === name);
+    return {
+      ward: locality(name).ward,
+      locality: name,
+      openCases: xs.length,
+      criticalCases: xs.filter((t) => t.band === "critical").length,
+      hazardScoreMean: mean(xs.map((t) => t.score)),
+      hazardScoreMax: Math.max(...xs.map((t) => t.score)),
+      cascadingRiskIndex: mean(xs.map((t) => t.cascade)),
+      conditionDeficitMean: mean(xs.map((t) => t.condition)),
+      slaBreached: xs.filter((t) => t.sla.state === "breached").length,
+      slaAtRisk: xs.filter((t) => t.sla.state === "at-risk").length,
+      byCategory: Object.fromEntries(CATEGORIES.map((c) => [c, xs.filter((t) => t.category === c).length])),
+      backlogInr: xs.reduce((s, t) => s + t.costInr, 0),
+    };
+  });
+  return {
+    schema: "mng-infra.risk-feed/v1",
+    generatedAt: new Date(now).toISOString(),
+    notice: "Anonymized: no reporter or device identifiers, photos or free-text notes. Demo data uses illustrative seed and ward metrics.",
+    wards: wards.sort((a, b) => b.hazardScoreMean * b.openCases - a.hazardScoreMean * a.openCases),
+    incidents: active.map((t) => ({
+      ref: t.id,
+      category: t.category,
+      ward: locality(t.locality).ward,
+      locality: t.locality,
+      lat: round3(t.lat),
+      lng: round3(t.lng),
+      priorityScore: t.score,
+      band: t.band,
+      cascadingRisk: t.cascade,
+      condition: t.condition,
+      slaState: t.sla.state,
+      escalationLevel: t.escalationLevel ?? 0,
+      evidenceCount: t.evidenceCount,
+      verified: t.verified,
+      estCostInr: t.costInr,
+      crewEtaMin: t.etaMin,
+    })),
+  };
+}
+
+const csvCell = (v: string | number | boolean) => {
+  const s = String(v);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+const istTime = (t: number) => new Date(t).toLocaleString("en-GB", { timeZone: "Asia/Kolkata", hour12: false }).replace(",", "");
+
+/** RTI / audit log: one row per report creation and per escalation step. No reporter or device identifiers. */
+export function auditLogCsv(queue: Triaged[]): string {
+  const head = ["time_ist", "event", "report_id", "ward", "locality", "category", "authority", "reason", "mode", "current_status", "priority_score", "sla_state", "evidence_count", "verified"];
+  const rows: [number, ...(string | number | boolean)[]][] = [];
+  for (const t of queue) {
+    const base = [t.id, locality(t.locality).ward, t.locality, t.category];
+    const tail = [t.status, t.score, t.sla.state, t.evidenceCount, t.verified];
+    rows.push([t.createdAt, "reported", ...base, AUTHORITIES[0], t.source === "citizen" ? "citizen evidence" : `${t.source} source`, "intake", ...tail]);
+    for (const e of t.escalations ?? []) rows.push([e.at, "escalated", ...base, AUTHORITIES[e.level] ?? AUTHORITIES.at(-1)!, e.reason, e.auto ? "auto" : "manual", ...tail]);
+    if (t.status === "rejected") rows.push([t.createdAt, `flagged ${t.rejectedAs ?? "duplicate"}`, ...base, t.authority, "excluded from queue", "manual", ...tail]);
+  }
+  rows.sort((a, b) => a[0] - b[0]);
+  return [head, ...rows.map(([at, ...rest]) => [istTime(at), ...rest])].map((r) => r.map(csvCell).join(",")).join("\n");
+}
