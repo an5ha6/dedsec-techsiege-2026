@@ -17,7 +17,7 @@ const SNAP_ICON = { water: Droplets, lighting: Lightbulb, building: Building2 } 
 export function EvidenceThumb({ item, className, large }: { item?: Triaged; className?: string; large?: boolean }) {
   const photo = photoOf(item);
   const cat = item?.category ?? "drain";
-  const src = photo ?? SNAP_SRC[cat];
+  const src = photo ?? item?.snapshot ?? SNAP_SRC[cat];
   const Icon = SNAP_ICON[cat as keyof typeof SNAP_ICON];
   return (
     <div className={cn("relative overflow-hidden rounded-md border border-white/10 bg-[#0b0d10]", className)}>
@@ -100,7 +100,8 @@ export function InspectorDrawer({ inspection, onClose, onOpen }: { inspection: I
   }, [inspection, onClose]);
   if (!inspection) return null;
   const { title, subtitle, items, context, evidence, note } = inspection;
-  const shots = evidence ? [...items.filter((t) => photoOf(t)), ...items.filter((t) => !photoOf(t))].slice(0, 3) : [];
+  const shown = (t: Triaged) => Boolean(photoOf(t) || t.snapshot);
+  const shots = evidence ? [...items.filter(shown), ...items.filter((t) => !shown(t))].slice(0, 3) : [];
   return (
     <div className="absolute inset-0 z-[600] flex justify-end">
       <button aria-label="Close inspector" onClick={onClose} className="absolute inset-0 animate-in bg-black/50 duration-200 fade-in" />

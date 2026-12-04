@@ -2,14 +2,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { Activity, BarChart3, Check, Copy, ExternalLink, FileText, Map as MapIcon, Radio, ScrollText, Siren, Smartphone, Terminal } from "lucide-react";
 import { CATEGORY_LABEL, CLOSED, TOTAL_CREWS, locality, type Category, type LedgerEntry, type Report } from "@/lib/domain";
-import { applyPatch, buildQueue, cluster, DEFAULT_WEIGHTS, FACTOR_LABEL, generateAlerts, lensRanks, median, parseCommand, POLICIES, type Patch, type PolicyId, type Weights } from "@/lib/triage";
+import { applyPatch, buildQueue, cluster, DEFAULT_WEIGHTS, FACTOR_LABEL, generateAlerts, median, parseCommand, POLICIES, type Patch, type PolicyId, type Weights } from "@/lib/triage";
 import { clientEntry, mergeLedger, patchReport, useReports } from "@/lib/use-reports";
 import { cn } from "@/lib/utils";
 import { TacticalMap, type CrewRoute, type Tiles } from "./tactical-map";
 import { OpticalFeed } from "./optical-feed";
 import { AnalyticsView } from "./analytics-view";
 import { AuditView } from "./audit-view";
-import { TriageDrawer, type LensId } from "./triage-drawer";
+import { TriageDrawer } from "./triage-drawer";
 import { Declarations } from "./declarations";
 
 interface Sim {
@@ -21,7 +21,6 @@ interface Sim {
 export function CommandCenter() {
   const { reports, setReports, link, last, now, ledger, setLedger } = useReports();
   const [weights, setWeightsRaw] = useState<Weights>(DEFAULT_WEIGHTS);
-  const [lens, setLensId] = useState<LensId>("balanced");
   const [equity, setEquity] = useState(0);
   const [category, setCategory] = useState<Category | null>(null);
   const [loc, setLoc] = useState<string | null>(null);
@@ -81,7 +80,6 @@ export function CommandCenter() {
 
   function setLens(id: PolicyId) {
     const p = POLICIES.find((x) => x.id === id)!;
-    setLensId(id);
     setWeightsRaw(p.weights);
     setEquity(p.equity);
   }
@@ -89,13 +87,8 @@ export function CommandCenter() {
   function log(e: Omit<LedgerEntry, "id" | "at">) {
     setLedger((l) => mergeLedger(l, [clientEntry(e)]));
   }
-  function pickLens(id: PolicyId) {
-    setLens(id);
-    log({ actor: "OPERATOR", kind: "POLICY", action: `lens → ${POLICIES.find((x) => x.id === id)!.label}`, justification: "Operator changed the ranking policy lens" });
-  }
   function setWeights(w: Weights) {
     setWeightsRaw(w);
-    setLensId("custom");
   }
 
   const allReports = useMemo(() => (sim ? [...reports, ...sim.reports] : reports), [reports, sim]);
@@ -106,7 +99,6 @@ export function CommandCenter() {
   );
   const clusters = useMemo(() => (sim ? cluster(fullQueue) : []), [sim, fullQueue]);
   const selected = queue.find((t) => t.id === selectedId) ?? queue[0] ?? null;
-  const ranks = useMemo(() => (selected ? lensRanks(allReports, selected.id, now) : null), [allReports, selected?.id, now]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const active = fullQueue.filter((t) => !CLOSED.includes(t.status));
   const breached = active.filter((t) => t.sla.state === "breached").length;
@@ -402,11 +394,6 @@ export function CommandCenter() {
           queue={queue}
           selected={selected}
           onSelect={select}
-          weights={weights}
-          setWeights={setWeights}
-          lens={lens}
-          setLens={pickLens}
-          ranks={ranks}
           now={now}
           filterLabel={filterLabel}
           clearFilter={() => {

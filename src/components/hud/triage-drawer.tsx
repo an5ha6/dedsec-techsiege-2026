@@ -2,10 +2,10 @@
 import { useState } from "react";
 import { ArrowUpCircle, CheckCircle2, CircleDot, Copy, ShieldAlert, ShieldCheck, ShieldHalf, Truck, Wrench, X, Construction } from "lucide-react";
 import { AUTHORITIES, CATEGORY_LABEL, CLOSED } from "@/lib/domain";
-import { FACTOR_LABEL, FACTORS, POLICIES, formatSla, inr, type Factor, type Patch, type PolicyId, type Sla, type Triaged, type Weights } from "@/lib/triage";
-import { Slider } from "@/components/ui/slider";
+import { FACTORS, formatSla, inr, type Factor, type Patch, type Sla, type Triaged } from "@/lib/triage";
 import { cn } from "@/lib/utils";
 import { BAND_COLOR } from "./tactical-map";
+import { EvidenceThumb, photoOf } from "./inspector";
 
 export const FACTOR_COLOR: Record<Factor, string> = {
   condition: "#EF4444",
@@ -42,17 +42,10 @@ export function SlaChip({ sla, className }: { sla: Sla; className?: string }) {
   );
 }
 
-export type LensId = PolicyId | "custom";
-
 interface Props {
   queue: Triaged[];
   selected: Triaged | null;
   onSelect: (id: string) => void;
-  weights: Weights;
-  setWeights: (w: Weights) => void;
-  lens: LensId;
-  setLens: (id: PolicyId) => void;
-  ranks: Record<PolicyId, number> | null;
   filterLabel: string | null;
   clearFilter: () => void;
   act: (id: string, p: Patch) => void;
@@ -115,26 +108,18 @@ export function TriageDrawer({ queue, selected, onSelect, filterLabel, clearFilt
 
 type PacketProps = Omit<Props, "queue" | "selected" | "onSelect" | "filterLabel" | "clearFilter"> & { t: Triaged };
 
-function DecisionPacket({ t, weights, setWeights, lens, setLens, ranks, act, now }: PacketProps) {
+function DecisionPacket({ t, act, now }: PacketProps) {
   const [reason, setReason] = useState("");
-  const wSum = FACTORS.reduce((s, f) => s + weights[f], 0) || 1;
   const closed = CLOSED.includes(t.status);
   const level = t.escalationLevel ?? 0;
   const breaches = (t.escalations ?? []).filter((e) => e.auto).length;
   const defaultReason = t.sla.state === "breached" ? "72 h SLA breached, no closure" : t.sla.state === "at-risk" ? "SLA at risk, crew not on site" : "Public-safety concern raised by control room";
   const ConfIcon = t.confidence >= 0.85 ? ShieldCheck : t.confidence >= 0.6 ? ShieldHalf : ShieldAlert;
-  const factorReason: Record<Factor, string> = {
-    condition: `Asset deterioration: ${t.factors.condition}/100.`,
-    usage: `Estimated traffic or usage load: ${t.factors.usage}/100.`,
-    cascade: `Potential impact on connected services: ${t.factors.cascade}/100.`,
-    evidence: `${t.evidenceCount} report${t.evidenceCount === 1 ? "" : "s"}${t.photo ? ", photo" : ""}${t.verified ? ", field-verified" : ""}; trust-adjusted evidence: ${t.factors.evidence}/100.`,
-  };
-
   const slaPct = Math.min(100, Math.max(2, ((now - t.createdAt) / (t.sla.deadline - t.createdAt)) * 100));
   const slaBar = t.sla.state === "breached" || t.sla.state === "missed" ? "bg-red-500" : t.sla.state === "at-risk" ? "bg-amber-500" : "bg-emerald-500";
 
   // Layout: fixed header (what + how urgent) → scrolling body ordered by decision need
-  // (facts, deadline, why this score, evidence) → pinned action bar that is always visible.
+  // (facts, deadline, evidence) → pinned action bar that is always visible.
   return (
     <section className="flex min-h-0 flex-1 flex-col border-t border-amber-500/40 bg-[#0b0c10]">
       <header className="flex shrink-0 items-start gap-4 border-b border-white/10 px-4 py-3">
@@ -215,86 +200,6 @@ function DecisionPacket({ t, weights, setWeights, lens, setLens, ranks, act, now
           )}
         </Section>
 
-        {/* Why this score */}
-        <Section title="WHY THIS SCORE" right={lens === "custom" ? <span className="text-amber-500">CUSTOM WEIGHTS</span> : <span>RANK UNDER LENS</span>}>
-          <div className="grid grid-cols-3 gap-1.5">
-            {POLICIES.map((p) => (
-              <button
-                key={p.id}
-                onClick={() => setLens(p.id)}
-                title={p.blurb}
-                aria-pressed={lens === p.id}
-                className={cn(
-                  "flex items-center justify-between border px-2 py-1 font-mono text-[10px] transition-colors duration-150",
-                  lens === p.id ? "border-amber-500 bg-amber-500/10 text-amber-300" : "border-white/10 text-zinc-400 hover:border-white/25",
-                )}
-              >
-                {p.label.toUpperCase()}
-                <span className="text-zinc-100 tabular-nums">{ranks && !closed ? `#${ranks[p.id]}` : "—"}</span>
-              </button>
-            ))}
-          </div>
-          <div className="mt-3">
-            <BreakdownBar t={t} h="h-1.5" />
-          </div>
-          <table className="mt-2 w-full font-mono text-[11px] tabular-nums">
-            <thead className="text-[9px] tracking-widest text-zinc-600">
-              <tr>
-                <th className="pb-1 text-left font-normal">FACTOR</th>
-                <th className="w-10 pb-1 text-right font-normal">RAW</th>
-                <th className="w-28 pb-1 pl-4 text-left font-normal">WEIGHT</th>
-                <th className="w-12 pb-1 text-right font-normal">PTS</th>
-              </tr>
-            </thead>
-            <tbody>
-              {FACTORS.map((f) => (
-                <tr key={f} className="h-6">
-                  <td className="text-zinc-300">
-                    <span className="mr-2 inline-block size-2 align-middle" style={{ background: FACTOR_COLOR[f] }} />
-                    <span title={factorReason[f]} className="cursor-help underline decoration-white/20 decoration-dotted underline-offset-2">
-                      {FACTOR_LABEL[f]}
-                    </span>
-                  </td>
-                  <td className="text-right text-zinc-400">{t.factors[f]}</td>
-                  <td className="pl-4">
-                    <div className="flex items-center gap-2">
-                      <Slider
-                        aria-label={`${FACTOR_LABEL[f]} weight`}
-                        value={[weights[f]]}
-                        max={60}
-                        step={1}
-                        onValueChange={(v) => setWeights({ ...weights, [f]: Array.isArray(v) ? v[0] : v })}
-                        className="w-16"
-                      />
-                      <span className="w-7 text-right text-zinc-500">{Math.round((weights[f] / wSum) * 100)}%</span>
-                    </div>
-                  </td>
-                  <td className="text-right text-zinc-100">{t.breakdown[f].toFixed(1)}</td>
-                </tr>
-              ))}
-              {t.adjustments.map((a) => (
-                <tr key={a.label} className="h-5 text-[10px]">
-                  <td colSpan={3} className="text-zinc-500">
-                    {a.pts >= 0 ? "＋" : "－"} {a.label}
-                  </td>
-                  <td className={cn("text-right", a.pts >= 0 ? "text-amber-400" : "text-red-400")}>
-                    {a.pts >= 0 ? "+" : ""}
-                    {a.pts.toFixed(1)}
-                  </td>
-                </tr>
-              ))}
-              <tr className="h-7 border-t border-white/10">
-                <td colSpan={3} title="Points = factor value × weight ÷ total weight. Base score is then adjusted for confidence, escalation, SLA timing and (Equity-First) ward service gap, rounded and capped at 0–100." className="text-zinc-400">
-                  Base {t.raw.toFixed(1)} → priority score
-                </td>
-                <td className="text-right font-semibold" style={{ color: BAND_COLOR[t.band] }}>
-                  {t.score}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </Section>
-
         {/* Evidence & trust */}
         <Section
           title="EVIDENCE & TRUST"
@@ -305,6 +210,7 @@ function DecisionPacket({ t, weights, setWeights, lens, setLens, ranks, act, now
             </span>
           }
         >
+          {(photoOf(t) || t.snapshot) && <EvidenceThumb item={t} large className="mb-2.5 aspect-[16/9] w-full" />}
           <div className="flex gap-4 font-mono text-[10px] tracking-widest text-zinc-500">
             <span>
               SOURCE <span className="text-zinc-300">{t.source.toUpperCase()}</span>

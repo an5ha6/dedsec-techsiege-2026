@@ -111,6 +111,8 @@ export interface Report {
   /** Independent reports corroborating this issue. */
   evidenceCount: number;
   photo?: string;
+  /** Bundled illustrative image for a seed case. Display only: never counted as evidence in the score. */
+  snapshot?: string;
   verified: boolean;
   status: Status;
   source: Source;
@@ -178,6 +180,9 @@ export const T0 = Date.UTC(2026, 11, 4, 3, 30);
 
 // Age of each seed item in hours relative to the anchor, so SLA states look the same whenever the demo runs.
 // 1001 breached (escalated), 1014 breached 24 h+ (Commissioner), 1016/1003 at risk.
+/** Seed cases with a bundled illustrative snapshot in public/evidence/. */
+const SNAPSHOTS = new Set([1001, 1002, 1006, 1010, 1011, 1014, 1015, 1016, 1021]);
+
 const AGE_H = [78, 30, 54, 20, 40, 26, 12, 9, 6, 33, 18, 22, 4, 98, 15, 60, 3, 8, 14, 5, 36, 2];
 
 /** Seed data with ages relative to `anchor` (server: boot time; client: T0 until the live snapshot arrives). */
@@ -203,6 +208,7 @@ export function seedReports(anchor = T0): Report[] {
       status: verified ? "verified" : "open",
       note,
       createdAt: anchor - AGE_H[i] * 3_600_000,
+      ...(SNAPSHOTS.has(1001 + i) ? { snapshot: `/evidence/mng-${1001 + i}.jpg` } : {}),
     };
   });
 }

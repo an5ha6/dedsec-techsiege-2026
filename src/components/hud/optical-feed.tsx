@@ -4,10 +4,11 @@ import { Camera, Minus } from "lucide-react";
 import type { Report } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 
-// Locally bundled illustrations, clearly badged as simulated: no external camera APIs.
+// Locally bundled sample clips, clearly badged as simulated: no external camera APIs.
 const SIM_FEEDS = [
-  { src: "/cam/drain.svg", label: "KODIALBAIL STORM DRAIN", lat: 12.8805, lng: 74.8395 },
-  { src: "/cam/road.svg", label: "KANKANADY MARKET RD", lat: 12.8721, lng: 74.8609 },
+  { src: "/cam/kodialbail-flood.mp4", poster: "/cam/kodialbail-flood.jpg", label: "KODIALBAIL STORM DRAIN", lat: 12.8797, lng: 74.8389 },
+  { src: "/cam/pandeshwar-night.mp4", poster: "/cam/pandeshwar-night.jpg", label: "PANDESHWAR RD · NIGHT", lat: 12.8606, lng: 74.8379 },
+  { src: "/cam/padil-flood.mp4", poster: "/cam/padil-flood.jpg", label: "PADIL UNDERPASS RD", lat: 12.87, lng: 74.88 },
 ];
 
 const ist = (t: number) => new Date(t).toLocaleString("en-GB", { timeZone: "Asia/Kolkata", hour12: false }).replace(",", "");
@@ -16,6 +17,8 @@ const ist = (t: number) => new Date(t).toLocaleString("en-GB", { timeZone: "Asia
 export function OpticalFeed({ reports }: { reports: Report[] }) {
   const [open, setOpen] = useState(true);
   const [now, setNow] = useState(0);
+  const [clip, setClip] = useState(0);
+  const [noVideo, setNoVideo] = useState(false);
   useEffect(() => {
     const tick = () => setNow(Date.now());
     const t = setInterval(tick, 1000);
@@ -33,7 +36,7 @@ export function OpticalFeed({ reports }: { reports: Report[] }) {
         .sort((a, b) => (b.receivedAt ?? b.createdAt) - (a.receivedAt ?? a.createdAt))[0],
     [reports],
   );
-  const sim = SIM_FEEDS[Math.floor(now / 8000) % SIM_FEEDS.length];
+  const sim = SIM_FEEDS[clip % SIM_FEEDS.length];
 
   if (!open)
     return (
@@ -51,8 +54,23 @@ export function OpticalFeed({ reports }: { reports: Report[] }) {
         </button>
       </div>
       <div className="relative aspect-video overflow-hidden bg-black">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img key={photo?.id ?? sim.src} src={photo?.photo ?? sim.src} alt={photo ? `Field photo for ${photo.id}` : "Simulated municipal inspection feed"} className="cam-img size-full object-cover" />
+        {photo || noVideo ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img key={photo?.id ?? sim.poster} src={photo?.photo ?? sim.poster} alt={photo ? `Field photo for ${photo.id}` : "Simulated municipal inspection feed"} className="cam-img size-full object-cover" />
+        ) : (
+          <video
+            key={sim.src}
+            src={sim.src}
+            poster={sim.poster}
+            autoPlay
+            muted
+            playsInline
+            onEnded={() => setClip((c) => c + 1)}
+            onError={() => setNoVideo(true)}
+            aria-label={`Simulated CCTV feed: ${sim.label}`}
+            className="cam-img size-full object-cover [filter:saturate(.75)_contrast(1.1)]"
+          />
+        )}
         <div className="cam-scan pointer-events-none absolute inset-0" />
         <Corners />
         <div className="absolute top-1.5 left-2 flex items-center gap-1 text-[9px] tracking-widest text-red-400">
