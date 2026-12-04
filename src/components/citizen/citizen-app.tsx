@@ -407,7 +407,7 @@ export function CitizenApp() {
 
       <main className="mx-auto max-w-7xl px-3 pb-12 pt-5 sm:px-6 sm:pb-16 sm:pt-10 lg:px-8">
         {view === "home" && (
-          <HomeView reports={shown} quotaRemaining={quotaRemaining} quotaCap={quotaCap} me={me} onReport={beginReport} onTrack={openTracking} />
+          <HomeView quotaRemaining={quotaRemaining} quotaCap={quotaCap} me={me} onReport={beginReport} onTrack={openTracking} />
         )}
 
         {(view === "report" || view === "location" || view === "review") && (
@@ -553,7 +553,7 @@ export function CitizenApp() {
   );
 }
 
-function HomeView({ reports, quotaRemaining, quotaCap, me, onReport, onTrack }: { reports: CitizenReport[]; quotaRemaining: number; quotaCap: number; me: ReporterView | null; onReport: (type?: IssueType) => void; onTrack: (id?: string) => void }) {
+function HomeView({ quotaRemaining, quotaCap, me, onReport, onTrack }: { quotaRemaining: number; quotaCap: number; me: ReporterView | null; onReport: (type?: IssueType) => void; onTrack: (id?: string) => void }) {
   const issueTypes: IssueType[] = [...ISSUE_TYPES];
   return <>
     <section className="relative overflow-hidden rounded-[24px] bg-gradient-to-br from-[#102e65] via-[#16468b] to-[#2765c4] px-5 py-8 text-white shadow-[0_22px_70px_-35px_rgba(29,78,216,0.65)] sm:rounded-[30px] sm:px-10 sm:py-14 lg:px-14 lg:py-[72px]">
@@ -577,8 +577,7 @@ function HomeView({ reports, quotaRemaining, quotaCap, me, onReport, onTrack }: 
       <div className="mt-4 grid grid-cols-2 gap-2 sm:mt-5 sm:grid-cols-3 sm:gap-4">{issueTypes.map((type) => { const meta = ISSUE_META[type]; return <button type="button" key={type} onClick={() => onReport(type)} className="group flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-md sm:gap-4 sm:p-5"><span className={`grid size-10 shrink-0 place-items-center rounded-xl sm:size-12 sm:rounded-2xl ${meta.soft} ${meta.tone}`}><meta.Icon className="size-5" /></span><span className="min-w-0 flex-1"><span className="block text-sm font-bold leading-tight sm:text-base">{meta.plural}</span><span className="mt-1 hidden text-xs text-slate-500 sm:block">{meta.description}</span></span><ChevronRight className="size-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-blue-700" /></button>; })}</div>
     </section>
 
-    <section className="mt-12 grid gap-6 lg:grid-cols-[1fr_310px]">
-      <div className="min-w-0 rounded-3xl border border-slate-200 bg-white p-5 sm:p-7"><div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">From your community</p><h2 className="mt-1 text-xl font-extrabold">Recent demo reports</h2></div><button type="button" onClick={() => onTrack()} className="text-xs font-bold text-blue-700 hover:underline">Track one</button></div><div className="mt-4 divide-y divide-slate-100">{[...reports].sort((a, b) => b.reportedAt.localeCompare(a.reportedAt)).slice(0, 3).map((report) => <button key={report.id} type="button" onClick={() => onTrack(report.id)} className="flex w-full items-center gap-3 py-3 text-left"><span className={`grid size-10 shrink-0 place-items-center rounded-xl ${ISSUE_META[report.type].soft} ${ISSUE_META[report.type].tone}`}><IssueIcon type={report.type} /></span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{report.title}</span><span className="mt-0.5 block truncate text-xs text-slate-500">{report.id} · {report.locationName}</span></span><StatusPill status={report.status} /></button>)}</div></div>
+    <section className="mt-12">
       <div className="rounded-3xl border border-blue-100 bg-blue-50/70 p-5 sm:p-6"><span className="grid size-10 place-items-center rounded-xl bg-white text-blue-700"><ClipboardCheck className="size-5" /></span><h3 className="mt-4 text-lg font-bold">A simple way to be heard</h3><p className="mt-2 text-sm leading-6 text-slate-600">Add a few details, pin the place, then use your report ID to check the demo status whenever you like.</p><button type="button" onClick={() => onTrack()} className="mt-4 inline-flex items-center gap-1.5 text-sm font-bold text-blue-700 hover:underline">Track an issue <ArrowRight className="size-4" /></button></div>
     </section>
   </>;
