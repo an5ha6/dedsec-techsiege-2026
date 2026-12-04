@@ -294,7 +294,6 @@ export function FieldApp() {
       const { localId, localReport, nextOutbox } = createOfflineFallback(payload, me?.trust ?? 1);
       setReports((rs) => [localReport, ...rs]);
       setOutbox(nextOutbox);
-      setOutbox(nextOutbox);
       if (!p) {
         setNote("");
         setPhoto(undefined);
