@@ -67,15 +67,6 @@ const ISSUE_META: Record<IssueType, { label: string; plural: string; description
   Building: { label: "Building", plural: "Public buildings", description: "Issues at public facilities", Icon: Building2, tone: "text-violet-700", soft: "bg-violet-50" },
 };
 
-const DEMO_EVIDENCE: { name: string; type: IssueType; title: string; description: string; severity: number; place: MapPoint }[] = [
-  { name: "Flooded drain", type: "Drain", title: "Drain overflowing after rain", description: "Water is backing up onto the road and footpath after rainfall.", severity: 5, place: PLACES[1] },
-  { name: "Pothole cluster", type: "Pothole", title: "Pothole cluster on bus route", description: "Several deep potholes are causing two-wheelers to swerve into traffic.", severity: 4, place: DEFAULT_POINT },
-  { name: "Main pipe leak", type: "Water", title: "Water main leaking by the market", description: "Water is flowing from a pipe beside the market road.", severity: 4, place: PLACES[2] },
-  { name: "Lights out", type: "Streetlight", title: "Streetlights out near the underpass", description: "Several lights have been dark since last night near the railway underpass.", severity: 3, place: PLACES[3] },
-  { name: "Clinic roof leak", type: "Building", title: "Roof leak at ward health centre", description: "Rainwater is coming through the roof of a public health facility.", severity: 4, place: PLACES[4] },
-  { name: "Edge washout", type: "Pothole", title: "Road edge washed out", description: "The road shoulder has eroded beside the open drain.", severity: 4, place: PLACES[5] },
-];
-
 type View = "home" | "report" | "location" | "review" | "confirmation" | "track" | "resolved";
 type StoredCitizenReport = Omit<CitizenReport, "severity"> & { severity?: number };
 
@@ -375,26 +366,6 @@ export function CitizenApp() {
     });
   }
 
-  function submitDemoEvidence(preset: (typeof DEMO_EVIDENCE)[number]) {
-    if (quotaRemaining <= 0) {
-      setStorageWarning("Today's demo report quota is used. Track an existing report or try again tomorrow.");
-      return;
-    }
-    const report: CitizenReport = {
-      id: nextReportId(reports),
-      type: preset.type,
-      title: preset.title,
-      description: preset.description,
-      severity: preset.severity,
-      locationName: preset.place.name,
-      latitude: preset.place.latitude,
-      longitude: preset.place.longitude,
-      status: "reported",
-      reportedAt: new Date().toISOString(),
-    };
-    void deliver(report, setStorageWarning);
-  }
-
   function trackReport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const found = lookup(trackId);
@@ -436,7 +407,7 @@ export function CitizenApp() {
 
       <main className="mx-auto max-w-7xl px-3 pb-12 pt-5 sm:px-6 sm:pb-16 sm:pt-10 lg:px-8">
         {view === "home" && (
-          <HomeView reports={shown} quotaRemaining={quotaRemaining} quotaCap={quotaCap} me={me} onReport={beginReport} onTrack={openTracking} onDemoEvidence={submitDemoEvidence} />
+          <HomeView reports={shown} quotaRemaining={quotaRemaining} quotaCap={quotaCap} me={me} onReport={beginReport} onTrack={openTracking} />
         )}
 
         {(view === "report" || view === "location" || view === "review") && (
@@ -451,7 +422,6 @@ export function CitizenApp() {
                   <p className="mt-2 text-sm leading-6 text-slate-500">A few details help the right civic team understand and verify the problem.</p>
                 </div>
                 <QuotaTrustBar remaining={quotaRemaining} cap={quotaCap} me={me} />
-                <div className="mt-5"><DemoEvidenceGrid remaining={quotaRemaining} onSelect={submitDemoEvidence} compact /></div>
                 <form onSubmit={handleReportContinue} className="space-y-6">
                   <fieldset>
                     <legend className="mb-3 text-sm font-bold">Issue type</legend>
@@ -489,7 +459,7 @@ export function CitizenApp() {
                     <span className="mb-2 block text-sm font-bold">Photo evidence <span className="font-normal text-slate-400">(optional)</span></span>
                     <label className="flex min-h-28 cursor-pointer items-center gap-4 rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-4 transition hover:border-blue-400 hover:bg-blue-50/50">
                       {photoDataUrl ? <Image src={photoDataUrl} alt="Selected issue preview" width={80} height={80} unoptimized className="size-20 rounded-xl object-cover" /> : <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-white text-blue-700 shadow-sm"><Camera className="size-5" /></span>}
-                      <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{photoDataUrl ? "Photo added" : "Take / upload photo"}</span><span className="mt-1 block text-xs text-slate-500">JPG or PNG · up to 1.3 MB</span>{photoMessage && <span role="alert" className="mt-1 block text-xs font-medium text-rose-600">{photoMessage}</span>}</span>
+                      <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{photoDataUrl ? "Photo added" : "Take / upload photo"}</span><span className="mt-1 block text-xs text-slate-500">JPG or PNG · resized automatically</span>{photoMessage && <span role="alert" className="mt-1 block text-xs font-medium text-rose-600">{photoMessage}</span>}</span>
                       <Upload className="size-4 text-slate-400" />
                       <input type="file" accept="image/*" capture="environment" onChange={(event) => void handlePhoto(event)} className="sr-only" />
                     </label>
@@ -513,14 +483,14 @@ export function CitizenApp() {
                 <form onSubmit={submitMapSearch} className="relative mb-3 flex gap-2">
                   <div className="relative min-w-0 flex-1">
                     <Search className="absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
-                    <input value={mapSearch} onChange={(event) => setMapSearch(event.target.value)} placeholder="Search Mangaluru or Moodbidri" className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100" />
+                    <input value={mapSearch} onChange={(event) => setMapSearch(event.target.value)} placeholder="Search a place" className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100" />
                     {filteredPlaces.length > 0 && <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-xl">{filteredPlaces.map((place) => <button key={place.name} type="button" onClick={() => selectPlace(place)} className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-blue-50"><MapPin className="size-4 shrink-0 text-blue-700" /><span>{place.name}</span></button>)}</div>}
                   </div>
                   <button type="submit" className="rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:border-blue-300 hover:text-blue-700">Search</button>
                 </form>
                 <div className="mb-3 flex items-center justify-between gap-2">
-                  <button type="button" onClick={useMyLocation} className="inline-flex items-center gap-2 rounded-lg py-1 text-sm font-semibold text-blue-700 hover:text-blue-900"><Navigation className="size-4" /> Use my location</button>
-                  <span className="text-xs text-slate-400">Zoom and recenter with map controls</span>
+                  <button type="button" onClick={useMyLocation} className="inline-flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg py-1 text-sm font-semibold text-blue-700 hover:text-blue-900"><Navigation className="size-4" /> Use my location</button>
+                  <span className="hidden text-xs text-slate-400 sm:inline">Zoom and recenter with map controls</span>
                 </div>
                 {locationMessage && <p role="status" className="mb-3 text-xs text-slate-500">{locationMessage}</p>}
                 <CityMap point={point} onPointChange={setPoint} onLocate={useMyLocation} zoom={mapZoom} onZoomChange={setMapZoom} onReset={() => { setPoint(DEFAULT_POINT); setMapSearch(DEFAULT_POINT.name); setMapZoom(1); }} />
@@ -583,7 +553,7 @@ export function CitizenApp() {
   );
 }
 
-function HomeView({ reports, quotaRemaining, quotaCap, me, onReport, onTrack, onDemoEvidence }: { reports: CitizenReport[]; quotaRemaining: number; quotaCap: number; me: ReporterView | null; onReport: (type?: IssueType) => void; onTrack: (id?: string) => void; onDemoEvidence: (preset: (typeof DEMO_EVIDENCE)[number]) => void }) {
+function HomeView({ reports, quotaRemaining, quotaCap, me, onReport, onTrack }: { reports: CitizenReport[]; quotaRemaining: number; quotaCap: number; me: ReporterView | null; onReport: (type?: IssueType) => void; onTrack: (id?: string) => void }) {
   const issueTypes: IssueType[] = [...ISSUE_TYPES];
   return <>
     <section className="relative overflow-hidden rounded-[24px] bg-gradient-to-br from-[#102e65] via-[#16468b] to-[#2765c4] px-5 py-8 text-white shadow-[0_22px_70px_-35px_rgba(29,78,216,0.65)] sm:rounded-[30px] sm:px-10 sm:py-14 lg:px-14 lg:py-[72px]">
@@ -593,23 +563,18 @@ function HomeView({ reports, quotaRemaining, quotaCap, me, onReport, onTrack, on
           <h1 className="mt-5 text-[34px] font-extrabold leading-[1.08] tracking-tight sm:mt-6 sm:text-[54px]">Report Civic Issues.<br /><span className="text-blue-200">Make Our City Better.</span></h1>
           <p className="mt-4 max-w-lg text-sm leading-6 text-blue-100 sm:mt-5 sm:text-lg sm:leading-7">Report problems like potholes, garbage, or streetlights and track their status in real-time.</p>
           <div className="mt-6 flex flex-col gap-2.5 sm:mt-8 sm:flex-row sm:gap-3"><button type="button" onClick={() => onReport()} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-white px-5 text-sm font-bold text-blue-800 shadow-sm transition hover:bg-blue-50">Report an Issue <ArrowRight className="size-4" /></button><button type="button" onClick={() => onTrack()} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/10 px-5 text-sm font-semibold text-white transition hover:bg-white/15"><Search className="size-4" /> Track a Report</button></div>
-          <div className="mt-8 flex items-center gap-3 text-xs text-blue-100"><ShieldCheck className="size-4" /><span>No account needed · Your report stays on this device</span></div>
+          <div className="mt-8 flex items-center gap-3 text-xs text-blue-100"><ShieldCheck className="size-4" /><span>No account needed · Reports go live to the city command centre</span></div>
         </div>
-        <HeroMapPreview />
+        <div className="hidden lg:block"><HeroMapPreview /></div>
       </div>
       <span aria-hidden="true" className="absolute -right-32 -top-48 size-[500px] rounded-full border border-white/[0.07]" /><span aria-hidden="true" className="absolute -right-8 -top-24 size-[340px] rounded-full border border-white/[0.07]" />
     </section>
 
     <section className="mt-4 sm:mt-5"><QuotaTrustBar remaining={quotaRemaining} cap={quotaCap} me={me} /></section>
 
-    <section className="mt-8 sm:mt-10">
-      <div className="flex items-end justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-blue-700 sm:text-xs">1-tap demo evidence</p><h2 className="mt-1 text-lg font-extrabold tracking-tight sm:text-2xl">Try a sample report</h2></div><p className="text-right text-[10px] text-slate-400 sm:text-xs">Sends live to the command centre</p></div>
-      <div className="mt-3 sm:mt-5"><DemoEvidenceGrid remaining={quotaRemaining} onSelect={onDemoEvidence} /></div>
-    </section>
-
     <section className="mt-9 sm:mt-14">
       <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end"><div><p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700">Start with a category</p><h2 className="mt-2 text-2xl font-extrabold tracking-tight sm:text-[28px]">What needs attention?</h2></div><p className="text-sm text-slate-500">Choose an issue type to get started</p></div>
-      <div className="mt-4 grid grid-cols-2 gap-2 sm:mt-5 sm:grid-cols-3 sm:gap-4">{issueTypes.map((type) => { const meta = ISSUE_META[type]; return <button type="button" key={type} onClick={() => onReport(type)} className="group flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-md sm:gap-4 sm:p-5"><span className={`grid size-10 shrink-0 place-items-center rounded-xl sm:size-12 sm:rounded-2xl ${meta.soft} ${meta.tone}`}><meta.Icon className="size-5" /></span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold sm:text-base">{meta.plural}</span><span className="mt-1 hidden text-xs text-slate-500 sm:block">{meta.description}</span></span><ChevronRight className="size-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-blue-700" /></button>; })}</div>
+      <div className="mt-4 grid grid-cols-2 gap-2 sm:mt-5 sm:grid-cols-3 sm:gap-4">{issueTypes.map((type) => { const meta = ISSUE_META[type]; return <button type="button" key={type} onClick={() => onReport(type)} className="group flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-md sm:gap-4 sm:p-5"><span className={`grid size-10 shrink-0 place-items-center rounded-xl sm:size-12 sm:rounded-2xl ${meta.soft} ${meta.tone}`}><meta.Icon className="size-5" /></span><span className="min-w-0 flex-1"><span className="block text-sm font-bold leading-tight sm:text-base">{meta.plural}</span><span className="mt-1 hidden text-xs text-slate-500 sm:block">{meta.description}</span></span><ChevronRight className="size-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-blue-700" /></button>; })}</div>
     </section>
 
     <section className="mt-12 grid gap-6 lg:grid-cols-[1fr_310px]">
@@ -625,10 +590,6 @@ function QuotaTrustBar({ remaining, cap, me }: { remaining: number; cap: number;
     <div className="p-3.5 sm:p-4"><p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">Daily quota</p><p className="mt-1 text-sm font-extrabold text-slate-800 sm:text-base">{remaining}/{cap} <span className="text-xs font-medium text-slate-500">left today</span></p><div className="mt-2 h-1 overflow-hidden rounded-full bg-slate-100"><span className="block h-full rounded-full bg-blue-600" style={{ width: `${Math.min(100, (used / cap) * 100)}%` }} /></div></div>
     <div className="p-3.5 sm:p-4"><p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">Reporter trust</p><p className="mt-1 text-sm font-extrabold text-slate-800 sm:text-base">{me?.trustLabel ?? "Standard"} <span className="font-mono text-xs font-semibold text-slate-500">· {(me?.trust ?? 1).toFixed(2)}×</span></p><p className="mt-1 text-[10px] text-slate-400">{me ? "Live reporter profile" : "Offline profile"}</p></div>
   </div>;
-}
-
-function DemoEvidenceGrid({ remaining, onSelect, compact = false }: { remaining: number; onSelect: (preset: (typeof DEMO_EVIDENCE)[number]) => void; compact?: boolean }) {
-  return <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">{DEMO_EVIDENCE.map((preset) => { const meta = ISSUE_META[preset.type]; return <button type="button" key={preset.name} disabled={remaining === 0} onClick={() => onSelect(preset)} className={`group flex items-center gap-2.5 border border-slate-200 bg-white text-left shadow-sm transition hover:border-blue-300 hover:bg-blue-50/40 disabled:cursor-not-allowed disabled:opacity-50 ${compact ? "min-h-[58px] rounded-lg p-2.5 sm:rounded-xl" : "min-h-[68px] rounded-xl p-3 sm:min-h-[78px] sm:rounded-2xl sm:p-4"}`}><span className={`grid size-8 shrink-0 place-items-center rounded-lg ${meta.soft} ${meta.tone} sm:size-9`}><meta.Icon className="size-4" /></span><span className="min-w-0"><span className="block truncate text-[11px] font-bold sm:text-sm">{preset.name}</span><span className="mt-0.5 block truncate text-[9px] text-slate-500 sm:text-xs">{preset.place.name.split(",")[0]} · S{preset.severity}</span></span><ArrowRight className="ml-auto hidden size-3.5 shrink-0 text-blue-600 group-hover:block" /></button>; })}</div>;
 }
 
 function HeroMapPreview() {
