@@ -14,6 +14,7 @@ import {
   findDuplicate,
   FACTORS,
   generateAlerts,
+  haversineKm,
   lensRanks,
   parseCommand,
   POLICIES,
@@ -83,10 +84,14 @@ const kod = seed.find((r) => r.id === "MNG-1001")!;
 assert.equal(findDuplicate(seed, { category: "drain", lat: kod.lat + 0.001, lng: kod.lng })?.id, "MNG-1001");
 assert.equal(findDuplicate(seed, { category: "road", lat: kod.lat + 0.001, lng: kod.lng }), null, "other category is not a duplicate");
 assert.equal(findDuplicate(seed, { category: "drain", lat: kod.lat + 0.01, lng: kod.lng }), null, "1 km away is not a duplicate");
-assert.equal(findDuplicate(seed, { category: "drain", locality: "Kodialbail", lat: kod.lat + 0.004, lng: kod.lng })?.id, "MNG-1001", "same locality widens to 600 m");
+assert.equal(findDuplicate(seed, { category: "drain", locality: "Kodialbail", lat: kod.lat + 0.004, lng: kod.lng }), null, "same-locality duplicates remain capped at 300 m");
 assert.equal(findDuplicate(seed, { category: "drain", lat: kod.lat + 0.004, lng: kod.lng }), null);
-// every Kodialbail drain field report lands on MNG-1001, whatever its offset
-for (let t = 0; t < 97 * 89; t += 131) assert.equal(findDuplicate(seed, { category: "drain", locality: "Kodialbail", ...evidencePoint({ locality: "Kodialbail" }, t) })?.id, "MNG-1001");
+// Same-locality field points merge only when their exact distance is within 300 m.
+for (let t = 0; t < 97 * 89; t += 131) {
+  const point = evidencePoint({ locality: "Kodialbail" }, t);
+  const found = findDuplicate(seed, { category: "drain", locality: "Kodialbail", ...point });
+  assert.equal(found?.id ?? null, haversineKm(kod.lat, kod.lng, point.lat, point.lng) <= 0.3 ? "MNG-1001" : null);
+}
 
 // ---- 72 h SLA & escalation ----
 const crit: Report = { ...fresh, verified: true, createdAt: now };
@@ -162,8 +167,16 @@ async function checkApiInputs() {
   assert.equal(badJson.status, 400, "malformed report JSON is rejected");
   const badPatch = await PATCH(new Request("http://localhost/api/reports", { method: "PATCH", body: JSON.stringify({ id: "MNG-1001", status: "not-a-status" }) }));
   assert.equal(badPatch.status, 400, "malformed report status is rejected");
+  const forbidden = await PATCH(new Request("http://localhost/api/reports", { method: "PATCH", headers: { "Content-Type": "application/json", "x-role": "CITIZEN" }, body: JSON.stringify({ id: "MNG-1001", status: "verified" }) }));
+  assert.equal(forbidden.status, 403, "citizens cannot verify reports");
   const badReporter = await reporterGet(new Request("http://localhost/api/reporter?id=x"));
   assert.equal(badReporter.status, 400, "malformed reporter id is rejected");
+  const deviceId = `quota-${Date.now()}`;
+  for (const category of ["road", "drain", "water"])
+    await POST(new Request("http://localhost/api/reports", { method: "POST", headers: { "Content-Type": "application/json", "x-device-id": deviceId }, body: JSON.stringify({ category, locality: "Hampankatta", severity: 2 }) }));
+  const fourth = await POST(new Request("http://localhost/api/reports", { method: "POST", headers: { "Content-Type": "application/json", "x-device-id": deviceId }, body: JSON.stringify({ category: "lighting", locality: "Hampankatta", severity: 2 }) }));
+  assert.equal(fourth.status, 429, "fourth device report is rate limited");
+  assert.equal((await fourth.json()).code, "RATE_LIMIT_EXCEEDED");
 
   console.log(
     `triage ok: top=${q[0].id} (${q[0].score}, ${q[0].sla.state}), lone citizen ${lone.score} vs verified ${confirmed.score}, ` +

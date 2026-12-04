@@ -17,8 +17,19 @@ import {
 } from "./triage";
 
 export type StreamEvent =
-  | { type: "snapshot"; reports: Report[] }
+  | { type: "snapshot"; reports: Report[]; event?: "SIMULATION_BATCH" }
   | { type: "upsert"; report: Report; created: boolean; corroborated?: boolean };
+
+export interface AuditEntry {
+  id: string;
+  reportId: string;
+  action: "created" | "corroborated" | "updated" | "sla_escalated";
+  actorRole: string;
+  actorDeviceId: string | null;
+  timestamp: number;
+  summary: string;
+  delta: Record<string, unknown>;
+}
 
 type Listener = (e: StreamEvent) => void;
 
@@ -26,6 +37,8 @@ interface Store {
   reports: Map<string, Report>;
   reporters: Map<string, Reporter>;
   listeners: Set<Listener>;
+  rateLimits: Map<string, number[]>;
+  auditLogs: AuditEntry[];
   seq: number;
 }
 
@@ -41,6 +54,8 @@ function init(): Store {
     reports: new Map(seedReports(Date.now()).map((r) => [r.id, r])),
     reporters: new Map(),
     listeners: new Set(),
+    rateLimits: new Map(),
+    auditLogs: [],
     seq: 2001,
   };
   queueMicrotask(() => sweep());
@@ -48,7 +63,7 @@ function init(): Store {
   return s;
 }
 
-export const dailyCap = () => Number(process.env.REPORT_DAILY_CAP) || DAILY_REPORT_CAP;
+export const dailyCap = () => DAILY_REPORT_CAP;
 export const all = () => [...store.reports.values()];
 
 export function subscribe(fn: Listener) {
@@ -60,9 +75,22 @@ function emit(e: StreamEvent) {
   for (const fn of store.listeners) fn(e);
 }
 
-function put(r: Report, extra: { created?: boolean; corroborated?: boolean } = {}) {
+function put(r: Report, extra: { created?: boolean; corroborated?: boolean; action?: AuditEntry["action"]; actorDeviceId?: string; actorRole?: string; delta?: Record<string, unknown> } = {}) {
   store.reports.set(r.id, r);
   emit({ type: "upsert", report: r, created: extra.created ?? false, corroborated: extra.corroborated });
+  if (extra.created || extra.corroborated || extra.action) {
+    const action = extra.action ?? (extra.created ? "created" : "corroborated");
+    const timestamp = Date.now();
+    store.auditLogs.push({ id: `AUD-${timestamp}-${store.auditLogs.length + 1}`, reportId: r.id, action, actorRole: extra.actorRole ?? (action === "created" || action === "corroborated" ? "CITIZEN" : "SYSTEM"), actorDeviceId: extra.actorDeviceId ?? null, timestamp, summary: action === "created" ? "Evidence report created" : action === "corroborated" ? "Evidence corroborated existing report" : action === "sla_escalated" ? "SLA escalation applied" : "Report updated", delta: extra.delta ?? {} });
+  }
+}
+
+export const auditEntries = () => [...store.auditLogs];
+export function broadcastBatch(reports: Report[]) { emit({ type: "snapshot", reports, event: "SIMULATION_BATCH" }); }
+export function replaceReports(reports: Report[]) {
+  store.reports.clear();
+  for (const report of reports) store.reports.set(report.id, report);
+  broadcastBatch(reports);
 }
 
 function reporter(id: string): Reporter {
@@ -103,37 +131,51 @@ export type IntakeResult =
 export function addEvidence(e: EvidenceInput): IntakeResult {
   const now = Date.now();
   const rep = reporter(e.reporterId);
-  if (quotaStatus(rep.submissions, now, dailyCap()).remaining <= 0) return { kind: "quota", reporter: reporterView(e.reporterId, now) };
+  const attempts = store.rateLimits.get(e.reporterId) ?? rep.submissions;
+  const recent = attempts.filter((t) => t > now - 24 * 60 * 60 * 1000);
+  store.rateLimits.set(e.reporterId, recent);
+  if (recent.length >= DAILY_REPORT_CAP) return { kind: "quota", reporter: reporterView(e.reporterId, now) };
 
   const dup = findDuplicate(all(), { category: e.category, locality: e.locality, ...evidencePoint(e, now) });
   // Same device re-reporting the same issue: not counted, not corroboration.
   if (dup?.reporterIds?.includes(e.reporterId)) return { kind: "self-repeat", report: dup, reporter: reporterView(e.reporterId, now) };
 
   rep.submissions.push(now);
+  store.rateLimits.set(e.reporterId, [...recent, now]);
   if (dup) {
+    const originalReporterId = dup.originalReporterId ?? dup.reporterIds?.[0];
+    if (e.reporterId === originalReporterId || (dup.corroborators ?? []).includes(e.reporterId))
+      return { kind: "self-repeat", report: dup, reporter: reporterView(e.reporterId, now) };
+    const corroborations = [...(dup.corroborations ?? []), { deviceId: e.reporterId, reporterTrust: rep.trust, timestamp: now, note: e.note.slice(0, 280), evidenceUrl: e.photo }];
+    const effectiveEvidenceTrust = Math.min(1, (dup.originalReporterTrust ?? dup.reporterTrust ?? 1) + corroborations.reduce((sum, item, i) => sum + (0.15 * item.reporterTrust) / Math.sqrt(i + 1), 0));
     put(
       {
         ...dup,
         evidenceCount: dup.evidenceCount + 1,
         reporterIds: [...(dup.reporterIds ?? []), e.reporterId],
+        originalReporterId,
+        originalReporterTrust: dup.originalReporterTrust ?? dup.reporterTrust ?? 1,
+        corroborators: [...(dup.corroborators ?? []), e.reporterId],
+        corroborations,
+        effectiveEvidenceTrust,
         photo: dup.photo ?? e.photo,
         sentAt: e.sentAt,
         receivedAt: now,
       },
-      { corroborated: true },
+      { corroborated: true, actorDeviceId: e.reporterId },
     );
-    bumpTrust(dup.reporterIds?.[0], "corroborated");
     return { kind: "corroborated", report: store.reports.get(dup.id)!, reporter: reporterView(e.reporterId, now) };
   }
   const r = reportFromEvidence(e, `MNG-${store.seq++}`, now, rep.trust);
-  put(r, { created: true });
-  return { kind: "created", report: r, reporter: reporterView(e.reporterId, now) };
+  put({ ...r, originalReporterId: e.reporterId, originalReporterTrust: rep.trust, corroborators: [], corroborations: [], effectiveEvidenceTrust: rep.trust }, { created: true, actorDeviceId: e.reporterId });
+  return { kind: "created", report: store.reports.get(r.id)!, reporter: reporterView(e.reporterId, now) };
 }
 
-export function updateReport(id: string, patch: Patch): Report | null {
+export function updateReport(id: string, patch: Patch, actorRole = "DISPATCHER", actorDeviceId?: string): Report | null {
   const r = store.reports.get(id);
   if (!r) return null;
-  put(applyPatch(r, patch, Date.now()));
+  const updated = applyPatch(r, patch, Date.now());
+  put(updated, { action: "updated", actorRole, actorDeviceId, delta: { before: r.status, after: updated.status } });
   const orig = r.reporterIds?.[0];
   if (patch.flag && r.status !== "rejected") bumpTrust(orig, patch.flag);
   else if (patch.status === "verified" && !r.verified) bumpTrust(orig, "verified");
@@ -144,6 +186,6 @@ export function updateReport(id: string, patch: Patch): Report | null {
 function sweep(now = Date.now()) {
   for (const r of store.reports.values()) {
     const next = applyAutoEscalation(r, now);
-    if (next) put(next);
+    if (next) put(next, { action: "sla_escalated" });
   }
 }
