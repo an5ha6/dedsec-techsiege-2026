@@ -12,6 +12,7 @@ export interface MapPoint {
 }
 
 interface CityMapProps {
+  language: "en" | "kn";
   point: MapPoint;
   onPointChange: (point: MapPoint) => void;
   onLocate: () => void;
@@ -31,9 +32,28 @@ const roadPaths = [
   "M-20 222 C 110 212, 210 232, 320 215 S 510 225, 690 210",
 ];
 
-export function CityMap({ point, onPointChange, onLocate, zoom, onZoomChange, onReset }: CityMapProps) {
+const KANNADA_MAP_COPY = {
+  group: "ಸಂವಾದಾತ್ಮಕ ಮಂಗಳೂರು ನಕ್ಷೆ. ಸ್ಥಳ ಗುರುತನ್ನು ಸರಿಸಲು ಕ್ಲಿಕ್ ಮಾಡಿ ಅಥವಾ ಎಳೆಯಿರಿ. ಬಾಣದ ಕೀಲಿಗಳಿಂದ ಹೊಂದಿಸಿ.",
+  selectedPin: "ಆಯ್ಕೆಮಾಡಿದ ನಕ್ಷೆ ಗುರುತು",
+  mapHint: "ಮಾದರಿ ನಗರದ ನಕ್ಷೆ · ಗುರುತನ್ನು ಕ್ಲಿಕ್ ಮಾಡಿ ಅಥವಾ ಎಳೆಯಿರಿ",
+  zoomIn: "ದೊಡ್ಡದಾಗಿ ನೋಡಿ",
+  zoomOut: "ಚಿಕ್ಕದಾಗಿ ನೋಡಿ",
+  useLocation: "ನನ್ನ ಸ್ಥಳ ಬಳಸಿ",
+  recenter: "ನಕ್ಷೆಯನ್ನು ಮರುಕೇಂದ್ರಗೊಳಿಸಿ",
+} as const;
+
+export function CityMap({ language, point, onPointChange, onLocate, zoom, onZoomChange, onReset }: CityMapProps) {
   const mapRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
+  const copy = language === "kn" ? KANNADA_MAP_COPY : {
+    group: "Interactive Mangaluru map. Click or drag to move the location pin. Use arrow keys to adjust the pin.",
+    selectedPin: "Selected map pin",
+    mapHint: "Demo city map · click or drag the pin",
+    zoomIn: "Zoom in",
+    zoomOut: "Zoom out",
+    useLocation: "Use my location",
+    recenter: "Recenter map",
+  };
 
   function movePin(event: PointerEvent<HTMLDivElement>) {
     if (!dragging || !mapRef.current) return;
@@ -58,7 +78,7 @@ export function CityMap({ point, onPointChange, onLocate, zoom, onZoomChange, on
       <div
         ref={mapRef}
         role="group"
-        aria-label="Interactive Mangaluru map. Click or drag to move the location pin. Use arrow keys to adjust the pin."
+        aria-label={copy.group}
         tabIndex={0}
         className="absolute inset-0 cursor-crosshair touch-none"
         onPointerDown={choosePoint}
@@ -100,7 +120,7 @@ export function CityMap({ point, onPointChange, onLocate, zoom, onZoomChange, on
         <div
           className="absolute z-10 -translate-x-1/2 -translate-y-full"
           style={{ left: `${point.x}%`, top: `${point.y}%` }}
-          aria-label="Selected map pin"
+          aria-label={copy.selectedPin}
         >
           <span className="absolute -inset-2 animate-ping rounded-full bg-blue-500/20" />
           <span className="relative grid size-10 place-items-center rounded-full rounded-bl-sm bg-blue-700 text-white shadow-lg shadow-blue-900/30 ring-4 ring-white">
@@ -108,14 +128,14 @@ export function CityMap({ point, onPointChange, onLocate, zoom, onZoomChange, on
           </span>
         </div>
         <span className="pointer-events-none absolute bottom-3 left-3 rounded-lg bg-white/90 px-2.5 py-1.5 text-[10px] font-medium text-slate-500 shadow-sm">
-          Demo city map · click or drag the pin
+          {copy.mapHint}
         </span>
       </div>
       <div className="absolute right-3 top-3 z-20 flex flex-col gap-1.5">
-        <MapButton label="Zoom in" onClick={() => onZoomChange(Math.min(1.5, zoom + 0.1))}><Plus className="size-4" /></MapButton>
-        <MapButton label="Zoom out" onClick={() => onZoomChange(Math.max(0.85, zoom - 0.1))}><Minus className="size-4" /></MapButton>
-        <MapButton label="Use my location" onClick={onLocate}><LocateFixed className="size-4" /></MapButton>
-        <MapButton label="Recenter map" onClick={onReset}><RotateCcw className="size-4" /></MapButton>
+        <MapButton label={copy.zoomIn} onClick={() => onZoomChange(Math.min(1.5, zoom + 0.1))}><Plus className="size-4" /></MapButton>
+        <MapButton label={copy.zoomOut} onClick={() => onZoomChange(Math.max(0.85, zoom - 0.1))}><Minus className="size-4" /></MapButton>
+        <MapButton label={copy.useLocation} onClick={onLocate}><LocateFixed className="size-4" /></MapButton>
+        <MapButton label={copy.recenter} onClick={onReset}><RotateCcw className="size-4" /></MapButton>
       </div>
     </div>
   );
