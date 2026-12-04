@@ -7,7 +7,7 @@ import { POST as simulate } from "../app/api/simulate/route";
 import { all } from "./store";
 import { citizenStatus, fromServer, toEvidence } from "./citizen-sync";
 import { fallbackRoute, pointAlong } from "./route";
-import { anonymizedRiskFeed, auditLogCsv, evidenceIntegrity, hazardByWard, lensComparison, slaBreakdown } from "./analytics";
+import { anonymizedRiskFeed, auditLogCsv, evidenceIntegrity, hazardByWard, lensComparison, resolutionTrend, slaBreakdown } from "./analytics";
 import {
   adjustTrust,
   applyAutoEscalation,
@@ -238,6 +238,10 @@ async function checkApiInputs() {
     const top4 = hazardByWard(lq, 4);
     const corridorsOpen = new Set(hz.filter((w) => w.corridor).map((w) => w.locality));
     assert.ok(top4.length <= Math.max(4, corridorsOpen.size) && [...corridorsOpen].every((c) => top4.some((w) => w.locality === c)), "corridor wards always stay on the hazard chart");
+    const tr = resolutionTrend(lq, Date.now());
+    assert.equal(tr.length, 7);
+    assert.deepEqual(resolutionTrend(lq, Date.now()), tr, "trend is deterministic");
+    assert.ok(tr.every((d) => d.resolved <= d.reported && d.slaPct >= 0 && d.slaPct <= 100));
     const ev = evidenceIntegrity(live);
     assert.equal(ev.verified + ev.corroborated + ev.single + ev.flaggedDuplicate + ev.flaggedFalse, live.length);
     const lenses = lensComparison(live, Date.now(), 1_500_000);

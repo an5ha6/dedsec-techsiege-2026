@@ -140,6 +140,41 @@ export function evidenceIntegrity(reports: Report[]): Integrity {
   return out;
 }
 
+// ---- 5. Resolution trend, last 7 days ----
+export interface TrendDay {
+  label: string;
+  reported: number;
+  resolved: number;
+  slaPct: number;
+}
+
+const DAY = 86_400_000;
+const IST = 19_800_000;
+
+/**
+ * Daily reported / resolved / SLA compliance for the last 7 IST days. The store only holds the live
+ * session, so each day starts from a deterministic illustrative baseline (same date, same numbers)
+ * and live reports are added on top; today's SLA figure is the live one.
+ */
+export function resolutionTrend(queue: Triaged[], now: number): TrendDay[] {
+  const today = Math.floor((now + IST) / DAY);
+  const live = queue.filter((t) => ["ok", "at-risk", "breached", "met", "missed"].includes(t.sla.state));
+  const liveSla = live.length ? Math.round((live.filter((t) => t.sla.state !== "breached" && t.sla.state !== "missed").length / live.length) * 100) : 100;
+  return Array.from({ length: 7 }, (_, i) => {
+    const day = today - 6 + i;
+    const h = Math.imul(day ^ 0x9e3779b9, 2654435761) >>> 0;
+    const base = 12 + (h % 11);
+    // Stress-test alerts are left out of the daily counts so 500 synthetic items don't flatten the week.
+    const mine = queue.filter((t) => !t.id.startsWith("SIM-") && Math.floor((t.createdAt + IST) / DAY) === day);
+    return {
+      label: new Date(day * DAY).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }),
+      reported: base + mine.length,
+      resolved: Math.round(base * (0.5 + ((h >>> 8) % 30) / 100)) + mine.filter((t) => t.status === "resolved").length,
+      slaPct: i === 6 ? liveSla : 86 + ((h >>> 16) % 11),
+    };
+  });
+}
+
 // ---- Exports ----
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 const mean = (xs: number[]) => (xs.length ? Math.round((xs.reduce((s, x) => s + x, 0) / xs.length) * 10) / 10 : 0);

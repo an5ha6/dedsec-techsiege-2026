@@ -21,7 +21,7 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
       ["Depots", "4 municipal yards (Lalbagh, Kavoor, Kankanady, Baikampady) at approximate area coordinates chosen for the demo, not surveyed addresses"],
       ["Crew routes", "Public OSRM demo router (router.project-osrm.org) when online; otherwise an instant deterministic street-grid path. Only depot and incident coordinates are sent"],
       ["CAM-04 feed", "Shows the newest photo uploaded from /field. With none, it shows locally drawn illustrations badged SIMULATED CAM FEED; no real camera or webcam API is used"],
-      ["Analytics & Intel", "Four charts computed live from the triage store (ward hazard, SLA by authority, policy-lens budget trade-off, evidence integrity). Seed records, ward service gaps and costs are illustrative demo values, not official MCC statistics"],
+      ["Analytics & Intel", "KPI tiles, priority distribution, policy-lens comparison and key insights computed live from the triage store. The 7-day resolution trend uses a deterministic illustrative baseline for past days plus live data for today. Seed records, ward service gaps and costs are illustrative demo values, not official MCC statistics"],
       ["Risk feed export", "Anonymized JSON built from an allow-list: ward-level hazard scores, SLA counts and cascading-risk indices plus incident category, score and location rounded to about 100 m. No reporter or device IDs, photos or free-text notes"],
       ["RTI / audit export", "CSV of report intake, escalation and flag events with authority and reason; carries no reporter or device identifiers"],
       ["Public link", "Optional Cloudflare quick tunnel (npm run share); the header reads the current link from cloudflared on this laptop"],

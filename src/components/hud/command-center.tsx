@@ -268,7 +268,13 @@ export function CommandCenter() {
       {/* Map + drawer, or the analytics view */}
       {view === "intel" ? (
         <main className="flex min-h-0 flex-1">
-          <AnalyticsView queue={fullQueue} reports={allReports} now={now} simulated={!!sim} />
+          <AnalyticsView
+            queue={fullQueue}
+            reports={allReports}
+            now={now}
+            simulated={!!sim}
+            kpis={{ active: active.length, critical, breached, atRisk, p50, health, crews, backlogInr: active.reduce((s, t) => s + t.costInr, 0) }}
+          />
         </main>
       ) : (
       <main className="flex min-h-0 flex-1">
@@ -317,7 +323,8 @@ export function CommandCenter() {
       </main>
       )}
 
-      {/* Telemetry strip */}
+      {/* Telemetry strip (the analytics view shows the same figures as KPI tiles) */}
+      {view === "map" && (
       <footer className="grid h-[68px] shrink-0 grid-cols-7 border-t border-white/10 font-mono">
         <Metric label="ACTIVE CASES" value={active.length} sub={`${critical} critical`} accent={critical ? "crimson" : undefined} />
         <Metric label="72 H CRITICAL SLA" value={`${breached} breached`} sub={`${atRisk} at risk · auto-escalated`} accent={breached ? "crimson" : atRisk ? "amber" : undefined} />
@@ -332,6 +339,7 @@ export function CommandCenter() {
           accent={sim ? "amber" : undefined}
         />
       </footer>
+      )}
 
       <Declarations open={decl} onOpenChange={setDecl} />
     </div>
