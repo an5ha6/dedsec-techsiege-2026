@@ -244,8 +244,8 @@ export function applyAutoEscalation(r: Report, now: number): Report | null {
 
 // ---- Scoring ----
 
-const COST_BASE: Record<Category, number> = { road: 85_000, drain: 120_000, water: 65_000, lighting: 18_000, building: 150_000 };
-const EFFORT_BASE: Record<Category, number> = { road: 6, drain: 10, water: 8, lighting: 2, building: 16 };
+export const COST_BASE: Record<Category, number> = { road: 85_000, drain: 120_000, water: 65_000, lighting: 18_000, building: 150_000 };
+export const EFFORT_BASE: Record<Category, number> = { road: 6, drain: 10, water: 8, lighting: 2, building: 16 };
 
 export function bandOf(score: number): Band {
   return score >= 75 ? "critical" : score >= 58 ? "high" : score >= 40 ? "medium" : "low";
