@@ -3,6 +3,8 @@
 Command center for Mangaluru / Dakshina Kannada roads, storm drains, water network, street lighting and public buildings.
 Every queue item carries an explainable 0–100 priority score: asset condition + usage/traffic load + cascading risk + citizen evidence, with adjustable weights.
 
+Team setup, workflow and PR checklist: [CONTRIBUTING.md](CONTRIBUTING.md). Code rules: [AGENTS.md](AGENTS.md).
+
 ## Run
 
 ```bash
