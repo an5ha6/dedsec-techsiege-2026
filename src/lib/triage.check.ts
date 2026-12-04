@@ -6,6 +6,7 @@ import { GET as reporterGet } from "../app/api/reporter/route";
 import { POST as simulate } from "../app/api/simulate/route";
 import { all } from "./store";
 import { citizenStatus, fromServer, toEvidence } from "./citizen-sync";
+import { fallbackRoute, pointAlong } from "./route";
 import {
   adjustTrust,
   applyAutoEscalation,
@@ -18,6 +19,7 @@ import {
   FACTORS,
   generateAlerts,
   haversineKm,
+  nearestDepot,
   lensRanks,
   parseCommand,
   POLICIES,
@@ -94,6 +96,21 @@ for (let t = 0; t < 97 * 89; t += 131) {
   const point = evidencePoint({ locality: "Kodialbail" }, t);
   const found = findDuplicate(seed, { category: "drain", locality: "Kodialbail", ...point });
   assert.equal(found?.id ?? null, haversineKm(kod.lat, kod.lng, point.lat, point.lng) <= 0.3 ? "MNG-1001" : null);
+}
+
+// ---- depots & crew routes ----
+assert.equal(nearestDepot(13.011, 74.793).id, "BKP", "Surathkal is served from Baikampady");
+assert.equal(nearestDepot(12.8698, 74.843).id, "LBG", "Hampankatta is served from Lalbagh");
+assert.equal(triage(seed.find((r) => r.locality === "Surathkal")!, { now }).depot.id, "BKP");
+{
+  const route = fallbackRoute([12.8862, 74.8406], [12.937, 74.837]);
+  assert.deepEqual(route, fallbackRoute([12.8862, 74.8406], [12.937, 74.837]), "offline route is deterministic");
+  assert.deepEqual(route[0], [12.8862, 74.8406]);
+  assert.deepEqual(route.at(-1), [12.937, 74.837]);
+  assert.deepEqual(pointAlong(route, 0), route[0]);
+  assert.deepEqual(pointAlong(route, 1), route.at(-1));
+  const mid = pointAlong(route, 0.5);
+  assert.ok(mid[0] > 12.8862 && mid[0] < 12.937, "crew midpoint lies between depot and incident");
 }
 
 // ---- 72 h SLA & escalation ----

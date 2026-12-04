@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
+  <!-- Simulated road-surface inspection view: drawn locally, not a real camera image. -->
+  <defs>
+    <linearGradient id="asphalt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3c4044"/><stop offset="1" stop-color="#26292c"/></linearGradient>
+    <radialGradient id="hole" cx=".5" cy=".45" r=".6"><stop offset="0" stop-color="#121416"/><stop offset=".7" stop-color="#1d2023"/><stop offset="1" stop-color="#3a3d40"/></radialGradient>
+    <pattern id="grain" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="4" fill="none"/><circle cx="1" cy="1" r=".6" fill="#fff" opacity=".06"/><circle cx="3" cy="3" r=".6" fill="#000" opacity=".14"/></pattern>
+  </defs>
+  <rect width="640" height="360" fill="#2b3034"/>
+  <!-- road in perspective -->
+  <polygon points="250,60 390,60 640,360 0,360" fill="url(#asphalt)"/>
+  <!-- verge -->
+  <polygon points="0,60 250,60 0,360" fill="#33392f"/><polygon points="640,60 390,60 640,360" fill="#33392f"/>
+  <!-- lane marking -->
+  <g fill="#c9c5b0" opacity=".75">
+    <polygon points="318,70 322,70 324,100 316,100"/><polygon points="314,125 326,125 330,175 310,175"/><polygon points="306,210 334,210 342,290 298,290"/>
+  </g>
+  <!-- potholes -->
+  <ellipse cx="200" cy="260" rx="78" ry="30" fill="url(#hole)"/>
+  <ellipse cx="200" cy="258" rx="58" ry="20" fill="#2f3a36" opacity=".6"/>
+  <ellipse cx="420" cy="180" rx="34" ry="12" fill="url(#hole)"/>
+  <!-- cracks -->
+  <g stroke="#15181a" stroke-width="2.2" fill="none" stroke-linecap="round">
+    <path d="M120 300 l30 -12 l18 6 l22 -18 l30 4"/><path d="M270 250 l28 -10 l10 -16 l26 -6"/>
+    <path d="M440 200 l24 14 l10 22 l30 8"/><path d="M380 150 l-20 -14 l-6 -18"/>
+  </g>
+  <!-- loose gravel -->
+  <g fill="#5c5f60"><circle cx="150" cy="232" r="2.5"/><circle cx="262" cy="276" r="2"/><circle cx="240" cy="236" r="1.8"/><circle cx="455" cy="168" r="2"/><circle cx="395" cy="190" r="1.6"/></g>
+  <rect width="640" height="360" fill="url(#grain)"/>
+  <rect width="640" height="360" fill="#7fb38f" opacity=".07"/>
+</svg>

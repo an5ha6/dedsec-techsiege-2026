@@ -24,4 +24,10 @@ AI Commander commands: `prioritize drains`, `focus Kodialbail`, `dispatch top cr
 - **72 h critical SLA:** at-risk under 24 h; breach auto-escalates Ward Engineer → Executive Engineer → Commissioner with a logged reason and a priority boost.
 - **Decision Packet:** every selected item shows factor points, adjustments, confidence, reporter trust, SLA and escalation history, cost/ETA, and its rank under Balanced / Safety-First / Equity-First lenses.
 
-Works offline: map falls back to a grid with locality labels, the commander parser is local, and data is seeded deterministically.
+## Live operations
+
+- **Crew dispatch routing:** dispatching an item (Decision Packet or `dispatch top critical`) assigns the nearest of 4 depots (Lalbagh MCC Central Depot, Kavoor Utility Yard, Kankanady Field Station, Baikampady Sub-Depot). The map draws an animated route and moves a crew unit along it with depot and ETA. Routes come from the public OSRM demo router when online, else an instant local street-grid path. Depot coordinates are approximate area locations chosen for the demo.
+- **CAM-04 optical corroboration:** a corner panel shows the newest photo sent from `/field` with GPS and IST time framing. With no photo it shows locally drawn inspection illustrations badged `SIMULATED CAM FEED`; there is no real camera or webcam feed.
+- **Public link:** `npm run share` opens a Cloudflare quick tunnel to port 3000. The command-center header picks up the tunnel's current `https://….trycloudflare.com` link (it changes on every tunnel start) and links to `/citizen`, with a copy button. Anyone with the link can submit and change reports, so share it only with the team.
+
+Works offline: map falls back to a grid with locality labels, routes fall back to local paths, the commander parser is local, and data is seeded deterministically.

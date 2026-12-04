@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import type * as Leaflet from "leaflet";
-import { LOCALITIES, MAP_CENTER } from "@/lib/domain";
+import { CLOSED, DEPOTS, LOCALITIES, MAP_CENTER, type Depot } from "@/lib/domain";
+import { fallbackRoute, pointAlong, roadRoute, type LatLng } from "@/lib/route";
 import type { Band, Cluster, Triaged } from "@/lib/triage";
 
 export const BAND_COLOR: Record<Band, string> = {
@@ -16,6 +17,26 @@ const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 
 export type Tiles = "loading" | "online" | "offline";
 
+export interface CrewRoute {
+  id: string;
+  depot: Depot;
+  to: LatLng;
+  etaMin: number;
+}
+
+/** Demo-compressed drive: the crew covers the whole route in this many ms on screen. */
+const DRIVE_MS = 24_000;
+
+interface LiveRoute {
+  path: LatLng[];
+  line: Leaflet.Polyline;
+  crew: Leaflet.Marker;
+  start: number;
+  etaMin: number;
+  shown: string;
+  depot: Depot;
+}
+
 interface Props {
   items: Triaged[];
   clusters: Cluster[];
@@ -24,11 +45,21 @@ interface Props {
   focus: { lat: number; lng: number; zoom: number; nonce: number } | null;
   pingId: string | null;
   onTiles?: (t: Tiles) => void;
+  routes: CrewRoute[];
 }
 
-export function TacticalMap({ items, clusters, selectedId, onSelect, focus, pingId, onTiles }: Props) {
+export function TacticalMap({ items, clusters, selectedId, onSelect, focus, pingId, onTiles, routes }: Props) {
   const el = useRef<HTMLDivElement>(null);
-  const ctx = useRef<{ L: typeof Leaflet; map: Leaflet.Map; items: Leaflet.LayerGroup; clusters: Leaflet.LayerGroup } | null>(null);
+  const ctx = useRef<{
+    L: typeof Leaflet;
+    map: Leaflet.Map;
+    items: Leaflet.LayerGroup;
+    clusters: Leaflet.LayerGroup;
+    labels: Leaflet.LayerGroup;
+    routes: Leaflet.LayerGroup;
+    svg: Leaflet.Renderer;
+  } | null>(null);
+  const live = useRef(new Map<string, LiveRoute>());
   const [ready, setReady] = useState(false);
   const onSelectRef = useRef(onSelect);
   const onTilesRef = useRef(onTiles);
@@ -72,20 +103,114 @@ export function TacticalMap({ items, clusters, selectedId, onSelect, focus, ping
         tiles.addTo(map);
       } else report("offline");
 
-      for (const l of LOCALITIES)
-        L.marker([l.lat, l.lng], {
+      for (const d of DEPOTS)
+        L.marker([d.lat, d.lng], {
           interactive: false,
-          icon: L.divIcon({ className: "", html: `<div class="loc-label">${l.name}</div>`, iconSize: [0, 0], iconAnchor: [-6, 6] }),
+          zIndexOffset: -100,
+          icon: L.divIcon({ className: "", html: `<div class="depot-pin"><i></i>${d.name.replace(/ (Depot|Yard|Station|Sub-Depot)$/, "").toUpperCase()}</div>`, iconSize: [0, 0], iconAnchor: [5, 5] }),
         }).addTo(map);
 
-      ctx.current = { L, map, items: L.layerGroup().addTo(map), clusters: L.layerGroup().addTo(map) };
+      // Far zoom: show only localities with open cases so badges do not crowd the basemap labels.
+      const zoomClass = () => el.current?.classList.toggle("z-far", map!.getZoom() <= 12);
+      map.on("zoomend", zoomClass);
+      zoomClass();
+
+      ctx.current = {
+        L,
+        map,
+        labels: L.layerGroup().addTo(map),
+        routes: L.layerGroup().addTo(map),
+        items: L.layerGroup().addTo(map),
+        clusters: L.layerGroup().addTo(map),
+        svg: L.svg({ padding: 0.5 }),
+      };
       setReady(true);
     });
+    const routesNow = live.current;
     return () => {
       cancelled = true;
       map?.remove();
       ctx.current = null;
+      routesNow.clear();
     };
+  }, []);
+
+  // Locality badges with open-case counts.
+  useEffect(() => {
+    const c = ctx.current;
+    if (!c) return;
+    c.labels.clearLayers();
+    const open = new Map<string, { n: number; crit: boolean }>();
+    for (const it of items) {
+      if (CLOSED.includes(it.status)) continue;
+      const o = open.get(it.locality) ?? { n: 0, crit: false };
+      o.n++;
+      o.crit ||= it.band === "critical";
+      open.set(it.locality, o);
+    }
+    for (const l of LOCALITIES) {
+      const o = open.get(l.name);
+      const cls = o ? (o.crit ? "loc-badge hot" : "loc-badge") : "loc-badge quiet";
+      c.L.marker([l.lat, l.lng], {
+        interactive: false,
+        zIndexOffset: -200,
+        icon: c.L.divIcon({ className: "", html: `<div class="${cls}">${l.name}${o ? `<b>${o.n}</b>` : ""}</div>`, iconSize: [0, 0], iconAnchor: [-8, 22] }),
+      }).addTo(c.labels);
+    }
+  }, [items, ready]);
+
+  // Crew routes: draw new ones instantly with the local path, upgrade to the road route when it arrives.
+  useEffect(() => {
+    const c = ctx.current;
+    if (!c) return;
+    const want = new Map(routes.map((r) => [r.id, r]));
+    for (const [id, lr] of live.current)
+      if (!want.has(id)) {
+        lr.line.remove();
+        lr.crew.remove();
+        live.current.delete(id);
+      }
+    for (const r of routes) {
+      if (live.current.has(r.id)) continue;
+      const from: LatLng = [r.depot.lat, r.depot.lng];
+      const path = fallbackRoute(from, r.to);
+      const line = c.L.polyline(path, { renderer: c.svg, className: "route-line", color: "#F59E0B", weight: 2.5, opacity: 0.95, dashArray: "6 6", interactive: false }).addTo(c.routes);
+      const crew = c.L.marker(from, {
+        interactive: false,
+        zIndexOffset: 500,
+        icon: c.L.divIcon({ className: "", html: `<div class="crew-unit"><i></i><span></span></div>`, iconSize: [0, 0], iconAnchor: [6, 6] }),
+      }).addTo(c.routes);
+      live.current.set(r.id, { path, line, crew, start: performance.now(), etaMin: r.etaMin, shown: "", depot: r.depot });
+      void roadRoute(from, r.to).then((road) => {
+        const lr = live.current.get(r.id);
+        if (!road || !lr) return;
+        lr.path = road;
+        lr.line.setLatLngs(road);
+      });
+    }
+  }, [routes, ready]);
+
+  // Move crew units along their routes.
+  useEffect(() => {
+    let raf = 0;
+    const step = () => {
+      const t = performance.now();
+      for (const lr of live.current.values()) {
+        const f = Math.min(1, (t - lr.start) / DRIVE_MS);
+        lr.crew.setLatLng(pointAlong(lr.path, f));
+        const text = f >= 1 ? `${lr.depot.id} CREW · ON SCENE` : `${lr.depot.id} CREW · ${lr.depot.name} · ETA ${Math.max(1, Math.ceil(lr.etaMin * (1 - f)))} min`;
+        if (text !== lr.shown) {
+          const span = lr.crew.getElement()?.querySelector("span");
+          if (span) {
+            span.textContent = text;
+            lr.shown = text;
+          }
+        }
+      }
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
   }, []);
 
   useEffect(() => {

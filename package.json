@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "check": "tsx src/lib/triage.check.ts && tsx src/lib/feasibility.check.ts"
+    "check": "tsx src/lib/triage.check.ts && tsx src/lib/feasibility.check.ts",
+    "share": "cloudflared tunnel --no-autoupdate --url http://localhost:3000 --metrics 127.0.0.1:20241"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

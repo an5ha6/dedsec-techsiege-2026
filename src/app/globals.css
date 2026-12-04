@@ -153,9 +153,31 @@
   border-radius: 2px; box-shadow: none; font-size: 11px; padding: 2px 6px;
 }
 .leaflet-tooltip.hud-tip::before { display: none; }
-.loc-label { color: rgb(255 255 255 / 45%); font: 600 10px var(--font-mono); letter-spacing: .12em; text-transform: uppercase; white-space: nowrap; }
+/* Locality badges: opaque so they stay readable over darkened OSM labels. */
+.loc-badge { display: inline-flex; align-items: center; gap: 5px; padding: 1px 5px; background: rgb(7 8 10 / 88%); border: 1px solid rgb(255 255 255 / 14%); color: rgb(228 228 231 / 85%); font: 600 9px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
+.loc-badge b { color: #F59E0B; font-weight: 700; font-variant-numeric: tabular-nums; }
+.loc-badge.hot { border-color: rgb(239 68 68 / 55%); }
+.loc-badge.hot b { color: #EF4444; }
+.loc-badge.quiet { color: rgb(255 255 255 / 40%); border-color: rgb(255 255 255 / 8%); }
+.z-far .loc-badge.quiet { display: none; }
+.z-far .loc-badge { font-size: 8px; padding: 0 4px; }
+.depot-pin { display: inline-flex; align-items: center; gap: 4px; color: #7dd3fc; font: 600 8px var(--font-mono); letter-spacing: .12em; white-space: nowrap; opacity: .85; }
+.depot-pin i { width: 9px; height: 9px; border: 1.5px solid #38bdf8; background: rgb(56 189 248 / 20%); transform: rotate(45deg); }
+.z-far .depot-pin { font-size: 0; gap: 0; }
+@keyframes route-dash { to { stroke-dashoffset: -24; } }
+.route-line { animation: route-dash .9s linear infinite; filter: drop-shadow(0 0 3px rgb(245 158 11 / 70%)); }
+.crew-unit { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.crew-unit i { width: 12px; height: 12px; border-radius: 50%; background: #F59E0B; border: 2px solid #07080A; box-shadow: 0 0 0 2px #F59E0B, 0 0 12px #F59E0B; }
+.crew-unit span { padding: 1px 5px; background: rgb(7 8 10 / 92%); border: 1px solid rgb(245 158 11 / 60%); color: #fcd34d; font: 600 9px var(--font-mono); letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+.z-far .crew-unit span { display: none; }
 .leaflet-control-attribution { background: rgb(7 8 10 / 70%) !important; color: #6b7280 !important; font-size: 9px !important; }
 .leaflet-control-attribution a { color: #9ca3af !important; }
 @keyframes ping-ring { from { transform: scale(.6); opacity: .9 } to { transform: scale(2.4); opacity: 0 } }
 .ping-ring { animation: ping-ring 1.4s ease-out infinite; }
 .hud-tiles { filter: invert(1) hue-rotate(180deg) grayscale(.85) brightness(.55) contrast(1.15); }
+/* CAM-04 optical feed */
+.cam-scan { background: repeating-linear-gradient(0deg, rgb(0 0 0 / 18%) 0 1px, transparent 1px 3px); mix-blend-mode: multiply; }
+@keyframes cam-rec { 50% { opacity: .2 } }
+.cam-rec { animation: cam-rec 1.2s steps(1) infinite; }
+@keyframes cam-in { from { opacity: 0; filter: brightness(2) } to { opacity: 1; filter: none } }
+.cam-img { animation: cam-in .5s ease-out; }

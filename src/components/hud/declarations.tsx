@@ -18,6 +18,10 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
       ["Infrastructure data", "Synthetic seed modelled on Mangaluru wards; locality centroids approximate"],
       ["Live feed", "Server-Sent Events from local Next.js server; in-memory store"],
       ["Stress test", "Seeded PRNG (mulberry32), 500 deterministic alerts"],
+      ["Depots", "4 municipal yards (Lalbagh, Kavoor, Kankanady, Baikampady) at approximate area coordinates chosen for the demo, not surveyed addresses"],
+      ["Crew routes", "Public OSRM demo router (router.project-osrm.org) when online; otherwise an instant deterministic street-grid path. Only depot and incident coordinates are sent"],
+      ["CAM-04 feed", "Shows the newest photo uploaded from /field. With none, it shows locally drawn illustrations badged SIMULATED CAM FEED; no real camera or webcam API is used"],
+      ["Public link", "Optional Cloudflare quick tunnel (npm run share); the header reads the current link from cloudflared on this laptop"],
     ],
   },
   {
@@ -46,8 +50,8 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
     rows: [
       ["Persistence", "In-memory only; restarting the server resets to seed data"],
       ["Factor inputs", "Field reports use estimated condition/usage until an inspector verifies"],
-      ["Costs & ETAs", "Heuristic rates and a 22 km/h city average from one depot, not live routing"],
-      ["Auth", "No login; /field is open on the LAN for the demo"],
+      ["Costs & ETAs", "Heuristic rates and a 22 km/h city average from the nearest depot; the on-map crew drive is time-compressed for the demo"],
+      ["Auth", "No login; /field and /citizen are open to anyone with the LAN or public tunnel link"],
       ["Reporter identity", "Device ID lives in browser storage, so clearing it resets quota and trust; production needs OTP-verified phone numbers"],
       ["SLA clock", "Server wall clock; seed ages are relative to server start so SLA states repeat on every demo"],
       ["Ward service gap", "Illustrative 0–100 values per locality, not an official index"],
@@ -57,7 +61,7 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
     title: "Evaluation readiness",
     rows: [
       ["Checkpoints", "Before 5 PM, 11 PM, 5 AM, and 11 AM: update DECLARATIONS.md, run npm run check and npm run build, and manually walk through /, /field, report intake, and live updates."],
-      ["API / data review", "No external data API is required. OpenStreetMap standard tiles require network access; the map falls back to an offline grid. Verify any dataset or service added by teammates."],
+      ["API / data review", "No external data API is required. OpenStreetMap tiles and OSRM routes need network access; the map falls back to an offline grid and local route paths. Verify any dataset or service added by teammates."],
     ],
   },
   {

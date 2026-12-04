@@ -16,5 +16,21 @@ export async function GET(request: Request) {
     ifaces.find((i) => i.ip.startsWith("192.168.")) ??
     ifaces.find((i) => i.ip.startsWith("10.")) ??
     ifaces[0];
-  return Response.json({ url: `http://${pick?.ip ?? "localhost"}:${port}/field` });
+  return Response.json({ url: `http://${pick?.ip ?? "localhost"}:${port}/field`, public: await tunnelUrl() });
+}
+
+/**
+ * Public https link of a running Cloudflare quick tunnel, read from cloudflared's local metrics server
+ * (ports 20241-20245). The link changes on every tunnel restart, so the header asks again each time.
+ */
+async function tunnelUrl(): Promise<string | null> {
+  const found = await Promise.all(
+    [20241, 20242, 20243, 20244, 20245].map((p) =>
+      fetch(`http://127.0.0.1:${p}/quicktunnel`, { signal: AbortSignal.timeout(400), cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { hostname?: string } | null) => (d?.hostname ? `https://${d.hostname}` : null))
+        .catch(() => null),
+    ),
+  );
+  return found.find(Boolean) ?? null;
 }

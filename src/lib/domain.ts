@@ -48,7 +48,20 @@ export const LOCALITIES: Locality[] = [
 ];
 
 export const MAP_CENTER: [number, number] = [12.9141, 74.856];
-export const DEPOT = { name: "MCC Depot, Lalbagh", lat: 12.8862, lng: 74.8406 };
+export interface Depot {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+}
+// Approximate yard locations for the demo (area centroids, not surveyed addresses).
+export const DEPOTS: Depot[] = [
+  { id: "LBG", name: "Lalbagh MCC Central Depot", lat: 12.8862, lng: 74.8406 },
+  { id: "KVR", name: "Kavoor Utility Yard", lat: 12.9258, lng: 74.8551 },
+  { id: "KNK", name: "Kankanady Field Station", lat: 12.8708, lng: 74.8652 },
+  { id: "BKP", name: "Baikampady Sub-Depot", lat: 12.9668, lng: 74.8148 },
+];
+export const DEPOT = DEPOTS[0];
 export const TOTAL_CREWS = 14;
 
 /** Max citizen reports per reporter/device per rolling 24 h (server overrides with REPORT_DAILY_CAP). */

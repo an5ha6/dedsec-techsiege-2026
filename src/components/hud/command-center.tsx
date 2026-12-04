@@ -1,11 +1,12 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { Activity, FileText, Radio, Smartphone, Terminal, Zap } from "lucide-react";
+import { Activity, Check, Copy, FileText, Globe, Radio, Smartphone, Terminal, Zap } from "lucide-react";
 import { CATEGORY_LABEL, CLOSED, TOTAL_CREWS, locality, type Category, type Report } from "@/lib/domain";
 import { applyPatch, buildQueue, cluster, DEFAULT_WEIGHTS, FACTOR_LABEL, generateAlerts, lensRanks, median, parseCommand, POLICIES, type Patch, type PolicyId, type Weights } from "@/lib/triage";
 import { patchReport, useReports } from "@/lib/use-reports";
 import { cn } from "@/lib/utils";
-import { TacticalMap, type Tiles } from "./tactical-map";
+import { TacticalMap, type CrewRoute, type Tiles } from "./tactical-map";
+import { OpticalFeed } from "./optical-feed";
 import { TriageDrawer, type LensId } from "./triage-drawer";
 import { Declarations } from "./declarations";
 
@@ -29,6 +30,8 @@ export function CommandCenter() {
   const [reply, setReply] = useState("Try: prioritize drains · focus Kodialbail · dispatch top critical · safety first · escalate overdue");
   const [tiles, setTiles] = useState<Tiles>("loading");
   const [lan, setLan] = useState<string>("");
+  const [pub, setPub] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const [decl, setDecl] = useState(false);
   const [clock, setClock] = useState("");
 
@@ -36,11 +39,21 @@ export function CommandCenter() {
     const tick = () => setClock(new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata" }));
     tick();
     const t = setInterval(tick, 1000);
-    fetch("/api/lan")
-      .then((r) => r.json())
-      .then((d) => setLan(d.url))
-      .catch(() => setLan(`${location.origin}/field`));
-    return () => clearInterval(t);
+    // Re-read every 20 s: a restarted tunnel gets a new public link and the header follows it.
+    const share = () =>
+      fetch("/api/lan")
+        .then((r) => r.json())
+        .then((d: { url: string; public: string | null }) => {
+          setLan(d.url);
+          setPub(d.public);
+        })
+        .catch(() => setLan(`${location.origin}/field`));
+    share();
+    const s = setInterval(share, 20_000);
+    return () => {
+      clearInterval(t);
+      clearInterval(s);
+    };
   }, []);
 
   // New field evidence: select it (adjust-state-during-render, no effect needed).
@@ -79,6 +92,14 @@ export function CommandCenter() {
   const health = Math.round(100 - real.reduce((s, r) => s + (r.status === "resolved" ? 10 : r.condition), 0) / Math.max(real.length, 1));
   const crews = Math.min(TOTAL_CREWS, fullQueue.filter((t) => t.status === "dispatched").length);
   const critical = active.filter((t) => t.band === "critical").length;
+  const routes = useMemo<CrewRoute[]>(
+    () =>
+      fullQueue
+        .filter((t) => t.status === "dispatched" && !t.id.startsWith("SIM-"))
+        .slice(0, 8)
+        .map((t) => ({ id: t.id, depot: t.depot, to: [t.lat, t.lng], etaMin: t.etaMin })),
+    [fullQueue],
+  );
 
   function act(id: string, p: Patch) {
     // optimistic local update keeps the demo working if the server link drops
@@ -132,7 +153,7 @@ export function CommandCenter() {
       const crit = pool.filter((t) => t.band === "critical");
       const picks = (crit.length ? crit : pool).slice(0, Math.min(c.count, TOTAL_CREWS - crews));
       picks.forEach((t) => act(t.id, { status: "dispatched" }));
-      setReply(picks.length ? `Dispatched ${picks.length} crew${picks.length > 1 ? "s" : ""}: ${picks.map((t) => t.id).join(", ")}.` : "No dispatch-ready items (or all crews busy).");
+      setReply(picks.length ? `Dispatched ${picks.length} crew${picks.length > 1 ? "s" : ""}: ${picks.map((t) => `${t.id} from ${t.depot.name} (ETA ${t.etaMin} min)`).join(", ")}.` : "No dispatch-ready items (or all crews busy).");
     } else if (c.kind === "weight") {
       setWeights({ ...weights, [c.factor]: 60 });
       setReply(`Re-ranked with ${FACTOR_LABEL[c.factor]} weighted up.`);
@@ -186,9 +207,29 @@ export function CommandCenter() {
           <span className="text-zinc-400 tabular-nums">{clock} IST</span>
         </div>
 
-        <a href="/field" target="_blank" className="flex items-center gap-1.5 border border-white/10 px-2 py-1 font-mono text-[10px] text-zinc-400 hover:text-zinc-100" title="Open on a phone on the same Wi-Fi">
-          <Smartphone className="size-3" /> {lan.replace(/^https?:\/\//, "") || "/field"}
-        </a>
+        {pub ? (
+          <div className="flex items-center border border-emerald-500/40 font-mono text-[10px]">
+            <a href={`${pub}/citizen`} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 px-2 py-1 text-emerald-300 hover:text-emerald-100" title={`Public link for any phone on any network · LAN: ${lan}`}>
+              <Globe className="size-3" /> {pub.replace(/^https?:\/\//, "")}
+            </a>
+            <button
+              onClick={() => {
+                void navigator.clipboard?.writeText(`${pub}/citizen`).then(() => {
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1500);
+                });
+              }}
+              aria-label="Copy public link"
+              className="border-l border-emerald-500/40 px-1.5 py-1 text-emerald-300 hover:text-emerald-100"
+            >
+              {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+            </button>
+          </div>
+        ) : (
+          <a href="/field" target="_blank" className="flex items-center gap-1.5 border border-white/10 px-2 py-1 font-mono text-[10px] text-zinc-400 hover:text-zinc-100" title="Open on a phone on the same Wi-Fi">
+            <Smartphone className="size-3" /> {lan.replace(/^https?:\/\//, "") || "/field"}
+          </a>
+        )}
         <button
           onClick={stress}
           className={cn(
@@ -206,7 +247,10 @@ export function CommandCenter() {
       {/* Map + drawer */}
       <main className="flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1">
-          <TacticalMap items={fullQueue} clusters={clusters} selectedId={selected?.id ?? null} onSelect={select} focus={focus} pingId={last?.report.id ?? null} onTiles={setTiles} />
+          <TacticalMap items={fullQueue} clusters={clusters} selectedId={selected?.id ?? null} onSelect={select} focus={focus} pingId={last?.report.id ?? null} onTiles={setTiles} routes={routes} />
+          <div className="absolute top-3 right-3 z-[500]">
+            <OpticalFeed reports={allReports} />
+          </div>
           {last && (
             <div key={last.report.id} className="pointer-events-none absolute top-3 left-3 z-[500] border border-amber-500/50 bg-[#07080A]/90 px-3 py-2 font-mono text-[11px]">
               <div className="flex items-center gap-1.5 tracking-widest text-amber-400">

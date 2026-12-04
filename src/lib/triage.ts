@@ -3,12 +3,13 @@ import {
   AUTHORITIES,
   CATEGORIES,
   CLOSED,
-  DEPOT,
+  DEPOTS,
   LOCALITIES,
   SLA_HOURS,
   T0,
   locality,
   type Category,
+  type Depot,
   type RejectReason,
   type Report,
   type Source,
@@ -86,6 +87,8 @@ export interface Triaged extends Report {
   costInr: number;
   effortHours: number;
   etaMin: number;
+  /** Yard the crew rolls from. */
+  depot: Depot;
   dispatchReady: boolean;
   reasons: string[];
 }
@@ -287,7 +290,8 @@ export function triage(r: Report, ctx: Partial<ScoreCtx> = {}): Triaged {
 
   const score = clamp(Math.round(raw + adjustments.reduce((s, a) => s + a.pts, 0)));
   const scale = 0.5 + r.condition / 66; // worse condition = bigger job
-  const distKm = haversineKm(DEPOT.lat, DEPOT.lng, r.lat, r.lng);
+  const depot = nearestDepot(r.lat, r.lng);
+  const distKm = haversineKm(depot.lat, depot.lng, r.lat, r.lng);
   const dispatchReady = r.status !== "rejected" && (r.verified || r.evidenceCount >= 3 || r.source !== "citizen");
 
   const flags: Flag[] = [];
@@ -323,6 +327,7 @@ export function triage(r: Report, ctx: Partial<ScoreCtx> = {}): Triaged {
     costInr: Math.round((COST_BASE[r.category] * scale) / 500) * 500,
     effortHours: Math.round(EFFORT_BASE[r.category] * scale * 10) / 10,
     etaMin: Math.round(12 + (distKm / 22) * 60), // 12 min mobilisation + 22 km/h city average
+    depot,
     dispatchReady,
     reasons,
   };
@@ -515,6 +520,11 @@ export function median(xs: number[]): number {
 
 function clamp(n: number) {
   return Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0;
+}
+
+/** Crews roll from the closest municipal yard. */
+export function nearestDepot(lat: number, lng: number): Depot {
+  return DEPOTS.reduce((best, d) => (haversineKm(lat, lng, d.lat, d.lng) < haversineKm(lat, lng, best.lat, best.lng) ? d : best));
 }
 
 export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number) {

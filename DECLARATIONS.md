@@ -41,6 +41,10 @@ Policy lenses are:
 - **App APIs:** local Next.js route handlers for `/api/reports`, `/api/stream` (SSE), `/api/lan`, and `/api/reporter`.
 - **External API/data:** No external infrastructure API or official dataset is currently wired in. The infrastructure records, condition/usage/cascade values, ward service-gap values, and locality coordinates are synthetic or illustrative. Locality coordinates are approximate centroids, not surveyed asset locations.
 - **Map tiles:** OpenStreetMap standard tiles, optional and keyless; network access is needed to display tiles. Offline grid fallback is available.
+- **Crew routes:** public OSRM demo router (`router.project-osrm.org`), optional; only depot and incident coordinates are sent. Offline, a deterministic local street-grid path is drawn instead.
+- **Depots:** 4 municipal yards (Lalbagh, Kavoor, Kankanady, Baikampady) at approximate area coordinates chosen for the demo, not surveyed addresses.
+- **CAM-04 feed:** shows the newest `/field` photo; otherwise locally drawn illustrations in `public/cam/`, badged `SIMULATED CAM FEED`. No real camera or webcam API is used.
+- **Public link:** optional Cloudflare quick tunnel (`npm run share`); the header reads the current link from cloudflared's local metrics endpoint.
 - **Runtime libraries:** Next.js App Router, React, TypeScript, Tailwind CSS, Leaflet, Lucide, Base UI, and project UI primitives. Package versions are recorded in `package.json` / `package-lock.json`.
 - **Deterministic simulation:** seeded `mulberry32` generator; stress action creates 500 reproducible alerts.
 

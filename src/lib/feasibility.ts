@@ -1,6 +1,6 @@
 // Municipal resource feasibility, repair cost breakdown, crew capacity, and budget trade-off helpers.
-import { CLOSED, DEPOT, TOTAL_CREWS, locality, type Category, type Report } from "./domain";
-import { COST_BASE, EFFORT_BASE, haversineKm, inr, slaApplies, type Triaged } from "./triage";
+import { CLOSED, TOTAL_CREWS, locality, type Category, type Report } from "./domain";
+import { COST_BASE, EFFORT_BASE, haversineKm, inr, nearestDepot, slaApplies, type Triaged } from "./triage";
 
 export const DEFAULT_WARD_BUDGET_INR = 1_500_000;
 export const SHIFT_HOURS_PER_CREW = 8;
@@ -101,7 +101,8 @@ export function estimateRepair(
   const laborInr = Math.round((costInr * shares.labor) / 100) * 100;
   const equipmentInr = Math.max(0, costInr - materialInr - laborInr);
   const effortHours = Math.round(EFFORT_BASE[input.category] * scale * 10) / 10;
-  const rawDistKm = haversineKm(DEPOT.lat, DEPOT.lng, input.lat, input.lng);
+  const depot = nearestDepot(input.lat, input.lng);
+  const rawDistKm = haversineKm(depot.lat, depot.lng, input.lat, input.lng);
   const distanceKm = Math.round(rawDistKm * 10) / 10;
   const etaMin = Math.round(12 + (rawDistKm / 22) * 60);
   const severeJob = input.condition >= 80 || (input.severity ?? 3) >= 5;
