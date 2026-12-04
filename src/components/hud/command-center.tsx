@@ -1,0 +1,256 @@
+"use client";
+import { useEffect, useMemo, useState } from "react";
+import { Activity, FileText, Radio, Smartphone, Terminal, Zap } from "lucide-react";
+import { CATEGORY_LABEL, TOTAL_CREWS, locality, type Category, type Report, type Status } from "@/lib/domain";
+import { buildQueue, cluster, DEFAULT_WEIGHTS, FACTOR_LABEL, generateAlerts, median, parseCommand, type Weights } from "@/lib/triage";
+import { patchReport, useReports } from "@/lib/use-reports";
+import { cn } from "@/lib/utils";
+import { TacticalMap, type Tiles } from "./tactical-map";
+import { TriageDrawer } from "./triage-drawer";
+import { Declarations } from "./declarations";
+
+interface Sim {
+  reports: Report[];
+  ms: number;
+  clusters: number;
+}
+
+export function CommandCenter() {
+  const { reports, setReports, link, last } = useReports();
+  const [weights, setWeights] = useState<Weights>(DEFAULT_WEIGHTS);
+  const [category, setCategory] = useState<Category | null>(null);
+  const [loc, setLoc] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [focus, setFocus] = useState<{ lat: number; lng: number; zoom: number; nonce: number } | null>(null);
+  const [sim, setSim] = useState<Sim | null>(null);
+  const [cmd, setCmd] = useState("");
+  const [reply, setReply] = useState("Try: prioritize drains · focus Kodialbail · dispatch top critical");
+  const [tiles, setTiles] = useState<Tiles>("loading");
+  const [lan, setLan] = useState<string>("");
+  const [decl, setDecl] = useState(false);
+  const [clock, setClock] = useState("");
+
+  useEffect(() => {
+    const tick = () => setClock(new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata" }));
+    tick();
+    const t = setInterval(tick, 1000);
+    fetch("/api/lan")
+      .then((r) => r.json())
+      .then((d) => setLan(d.url))
+      .catch(() => setLan(`${location.origin}/field`));
+    return () => clearInterval(t);
+  }, []);
+
+  // New field evidence: select it (adjust-state-during-render, no effect needed).
+  const [seenLast, setSeenLast] = useState(last);
+  if (last !== seenLast) {
+    setSeenLast(last);
+    if (last) setSelectedId(last.report.id);
+  }
+
+  const allReports = useMemo(() => (sim ? [...reports, ...sim.reports] : reports), [reports, sim]);
+  const fullQueue = useMemo(() => buildQueue(allReports, weights), [allReports, weights]);
+  const queue = useMemo(
+    () => fullQueue.filter((t) => (!category || t.category === category) && (!loc || t.locality === loc)),
+    [fullQueue, category, loc],
+  );
+  const clusters = useMemo(() => (sim ? cluster(fullQueue) : []), [sim, fullQueue]);
+  const selected = queue.find((t) => t.id === selectedId) ?? queue[0] ?? null;
+
+  const active = fullQueue.filter((t) => t.status !== "resolved");
+  const p50 = median(active.map((t) => t.etaMin));
+  const health = Math.round(100 - allReports.reduce((s, r) => s + (r.status === "resolved" ? 10 : r.condition), 0) / Math.max(allReports.length, 1));
+  const crews = Math.min(TOTAL_CREWS, fullQueue.filter((t) => t.status === "dispatched").length);
+  const critical = active.filter((t) => t.band === "critical").length;
+
+  function act(id: string, status: Status) {
+    // optimistic local update keeps the demo working if the server link drops
+    const patch = (r: Report) => (r.id === id ? { ...r, status, verified: r.verified || status === "verified" } : r);
+    if (id.startsWith("SIM-")) return setSim((s) => s && { ...s, reports: s.reports.map(patch) });
+    setReports((rs) => rs.map(patch));
+    patchReport({ id, status });
+  }
+
+  function select(id: string) {
+    setSelectedId(id);
+    const t = fullQueue.find((q) => q.id === id);
+    if (t) setFocus({ lat: t.lat, lng: t.lng, zoom: 15, nonce: Date.now() });
+  }
+
+  function stress() {
+    if (sim) {
+      setSim(null);
+      setReply("Simulation cleared.");
+      return;
+    }
+    const t0 = performance.now();
+    const alerts = generateAlerts(500);
+    const q = buildQueue([...reports, ...alerts], weights);
+    const cl = cluster(q);
+    const ms = performance.now() - t0;
+    setSim({ reports: alerts, ms, clusters: cl.length });
+    setReply(`500 alerts triaged + clustered in ${ms.toFixed(2)} ms → ${cl.filter((c) => c.count >= 3).length} hotspots, ${q.filter((x) => x.band === "critical").length} critical.`);
+    setFocus({ lat: 12.9, lng: 74.85, zoom: 12, nonce: Date.now() });
+  }
+
+  function run(e: React.FormEvent) {
+    e.preventDefault();
+    const c = parseCommand(cmd);
+    if (c.kind === "category") {
+      setCategory(c.category);
+      setLoc(null);
+      const top = fullQueue.find((t) => t.category === c.category && t.status !== "resolved");
+      setReply(`Queue filtered to ${CATEGORY_LABEL[c.category]}. Top: ${top ? `${top.id} (${top.score}) ${top.locality}` : "none"}.`);
+      if (top) select(top.id);
+    } else if (c.kind === "focus") {
+      const l = locality(c.locality);
+      setLoc(l.name);
+      setCategory(null);
+      setFocus({ lat: l.lat, lng: l.lng, zoom: 15, nonce: Date.now() });
+      const n = fullQueue.filter((t) => t.locality === l.name && t.status !== "resolved").length;
+      setReply(`Focused ${l.name} (ward ${l.ward}): ${n} open case${n === 1 ? "" : "s"}.`);
+    } else if (c.kind === "dispatch") {
+      const pool = queue.filter((t) => t.dispatchReady && (t.status === "open" || t.status === "verified"));
+      const crit = pool.filter((t) => t.band === "critical");
+      const picks = (crit.length ? crit : pool).slice(0, Math.min(c.count, TOTAL_CREWS - crews));
+      picks.forEach((t) => act(t.id, "dispatched"));
+      setReply(picks.length ? `Dispatched ${picks.length} crew${picks.length > 1 ? "s" : ""}: ${picks.map((t) => t.id).join(", ")}.` : "No dispatch-ready items (or all crews busy).");
+    } else if (c.kind === "weight") {
+      setWeights({ ...weights, [c.factor]: 60 });
+      setReply(`Re-ranked with ${FACTOR_LABEL[c.factor]} weighted up.`);
+    } else if (c.kind === "reset") {
+      setCategory(null);
+      setLoc(null);
+      setWeights(DEFAULT_WEIGHTS);
+      setFocus({ lat: 12.9141, lng: 74.856, zoom: 13, nonce: Date.now() });
+      setReply("Filters and weights reset.");
+    } else setReply("Unknown command. Try: prioritize drains · focus Kodialbail · dispatch top critical · reset");
+    setCmd("");
+  }
+
+  const filterLabel = category ? CATEGORY_LABEL[category].toUpperCase() : loc ? loc.toUpperCase() : null;
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-[#07080A] text-zinc-200">
+      {/* Top bar */}
+      <header className="flex h-12 shrink-0 items-center gap-4 border-b border-white/10 px-4">
+        <div className="flex items-center gap-2 font-mono text-[13px] font-semibold tracking-[0.2em]">
+          <span className="grid size-6 place-items-center border border-amber-500/60 text-amber-400">
+            <Activity className="size-3.5" />
+          </span>
+          MNG<span className="text-amber-500">{"//"}</span>INFRA
+        </div>
+
+        <form onSubmit={run} className="flex h-8 max-w-xl flex-1 items-center gap-2 border border-white/10 bg-white/[0.02] px-2 focus-within:border-amber-500/50">
+          <Terminal className="size-3.5 text-amber-500" />
+          <input
+            value={cmd}
+            onChange={(e) => setCmd(e.target.value)}
+            placeholder="AI Commander › prioritize drains"
+            aria-label="AI Commander command"
+            className="h-full flex-1 bg-transparent font-mono text-xs outline-none placeholder:text-zinc-600"
+          />
+          <kbd className="font-mono text-[10px] text-zinc-600">↵</kbd>
+        </form>
+        <div className="min-w-0 flex-1 truncate font-mono text-[11px] text-zinc-400">{reply}</div>
+
+        <div className="flex items-center gap-3 font-mono text-[10px] tracking-wider">
+          <Status ok={link === "live"} label={link === "live" ? "SSE LIVE" : link === "offline" ? "SSE RETRY" : "SSE …"} />
+          <Status ok={tiles === "online"} warn={tiles === "offline"} label={tiles === "offline" ? "OFFLINE GRID" : tiles === "online" ? "TILES" : "TILES …"} />
+          <span className="text-zinc-400 tabular-nums">{clock} IST</span>
+        </div>
+
+        <a href="/field" target="_blank" className="flex items-center gap-1.5 border border-white/10 px-2 py-1 font-mono text-[10px] text-zinc-400 hover:text-zinc-100" title="Open on a phone on the same Wi-Fi">
+          <Smartphone className="size-3" /> {lan.replace(/^https?:\/\//, "") || "/field"}
+        </a>
+        <button
+          onClick={stress}
+          className={cn(
+            "flex h-8 items-center gap-1.5 border px-3 font-mono text-[11px] tracking-wider",
+            sim ? "border-white/20 text-zinc-300 hover:bg-white/5" : "border-crimson/70 bg-crimson/10 text-red-300 hover:bg-crimson/20",
+          )}
+        >
+          <Zap className="size-3.5" /> {sim ? `CLEAR SIM · ${sim.ms.toFixed(1)} ms` : "SIMULATE 500 CITY ALERTS"}
+        </button>
+        <button onClick={() => setDecl(true)} className="flex h-8 items-center gap-1.5 border border-white/10 px-2 font-mono text-[10px] text-zinc-400 hover:text-zinc-100">
+          <FileText className="size-3.5" /> DECLARATIONS
+        </button>
+      </header>
+
+      {/* Map + drawer */}
+      <main className="flex min-h-0 flex-1">
+        <div className="relative min-w-0 flex-1">
+          <TacticalMap items={fullQueue} clusters={clusters} selectedId={selected?.id ?? null} onSelect={select} focus={focus} pingId={last?.report.id ?? null} onTiles={setTiles} />
+          {last && (
+            <div key={last.report.id} className="pointer-events-none absolute top-3 left-3 z-[500] border border-amber-500/50 bg-[#07080A]/90 px-3 py-2 font-mono text-[11px]">
+              <div className="flex items-center gap-1.5 tracking-widest text-amber-400">
+                <Radio className="size-3" /> FIELD EVIDENCE RECEIVED
+                {last.latencyMs !== null && <span className="text-zinc-100 tabular-nums">· {last.latencyMs} ms</span>}
+              </div>
+              <div className="text-zinc-300">
+                {last.report.id} · {last.report.locality} · {CATEGORY_LABEL[last.report.category]} · sev {last.report.severity}
+              </div>
+            </div>
+          )}
+          <div className="pointer-events-none absolute right-3 bottom-3 z-[500] border border-white/10 bg-[#07080A]/85 px-2.5 py-1.5 font-mono text-[10px] text-zinc-400">
+            {(["critical", "high", "medium", "low"] as const).map((b) => (
+              <span key={b} className="mr-3 inline-flex items-center gap-1 last:mr-0">
+                <span className={cn("size-2", { critical: "bg-[#EF4444]", high: "bg-[#F59E0B]", medium: "bg-[#a16207]", low: "bg-[#52525b]" }[b])} />
+                {b.toUpperCase()}
+              </span>
+            ))}
+          </div>
+        </div>
+        <TriageDrawer
+          queue={queue}
+          selected={selected}
+          onSelect={select}
+          weights={weights}
+          setWeights={setWeights}
+          filterLabel={filterLabel}
+          clearFilter={() => {
+            setCategory(null);
+            setLoc(null);
+          }}
+          act={act}
+        />
+      </main>
+
+      {/* Telemetry strip */}
+      <footer className="grid h-[68px] shrink-0 grid-cols-6 border-t border-white/10 font-mono">
+        <Metric label="ACTIVE CASES" value={active.length} sub={`${critical} critical`} accent={critical ? "crimson" : undefined} />
+        <Metric label="P50 CREW RESPONSE" value={`${p50} min`} sub={last?.latencyMs != null ? `evidence ingest ${last.latencyMs} ms` : "median ETA, open queue"} />
+        <Metric label="INFRA HEALTH INDEX" value={`${health}/100`} sub="100 − mean condition deficit" accent={health < 45 ? "crimson" : health < 60 ? "amber" : undefined} />
+        <Metric label="CREWS DEPLOYED" value={`${crews}/${TOTAL_CREWS}`} sub={`${TOTAL_CREWS - crews} available`} accent={crews ? "amber" : undefined} />
+        <Metric label="REPAIR BACKLOG" value={`₹${(active.reduce((s, t) => s + t.costInr, 0) / 1e5).toFixed(1)} L`} sub="estimated, open items" />
+        <Metric
+          label="STRESS TEST"
+          value={sim ? `${sim.ms.toFixed(2)} ms` : "—"}
+          sub={sim ? `500 alerts · ${sim.clusters} cells` : "triage + cluster 500 alerts"}
+          accent={sim ? "amber" : undefined}
+        />
+      </footer>
+
+      <Declarations open={decl} onOpenChange={setDecl} />
+    </div>
+  );
+}
+
+function Status({ ok, warn, label }: { ok: boolean; warn?: boolean; label: string }) {
+  return (
+    <span className="flex items-center gap-1.5 text-zinc-400">
+      <span className={cn("size-1.5 rounded-full", ok ? "bg-emerald-400" : warn ? "bg-amber-500" : "bg-zinc-600")} />
+      {label}
+    </span>
+  );
+}
+
+function Metric({ label, value, sub, accent }: { label: string; value: React.ReactNode; sub: string; accent?: "amber" | "crimson" }) {
+  return (
+    <div className="flex flex-col justify-center border-r border-white/10 px-4 last:border-r-0">
+      <div className="text-[9px] tracking-[0.2em] text-zinc-500">{label}</div>
+      <div className={cn("text-xl font-semibold tabular-nums", accent === "crimson" ? "text-red-400" : accent === "amber" ? "text-amber-400" : "text-zinc-100")}>{value}</div>
+      <div className="truncate text-[10px] text-zinc-600">{sub}</div>
+    </div>
+  );
+}
