@@ -62,8 +62,8 @@ interface Props {
 export function TriageDrawer({ queue, selected, onSelect, filterLabel, clearFilter, ...packet }: Props) {
   const open = queue.filter((q) => !CLOSED.includes(q.status));
   return (
-    <aside className="flex min-h-0 w-[480px] shrink-0 flex-col border-l border-white/10 bg-[#090a0d]">
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/10 px-3 font-mono text-[11px] tracking-widest text-zinc-400">
+    <aside className="flex min-h-0 w-[480px] shrink-0 flex-col overflow-hidden border-l border-white/10 bg-[#090a0d]">
+      <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/10 px-4 font-mono text-[11px] tracking-widest text-zinc-400">
         <span>
           MAINTENANCE QUEUE <span className="text-zinc-100 tabular-nums">{open.length}</span>
         </span>
@@ -74,13 +74,14 @@ export function TriageDrawer({ queue, selected, onSelect, filterLabel, clearFilt
         )}
       </div>
 
-      <ol className="min-h-[200px] flex-1 overflow-y-auto">
+      {/* Queue keeps a fixed share so the packet below never gets pushed off screen. */}
+      <ol className={cn("min-h-[120px] overflow-y-auto", selected ? "shrink-0 basis-[34%]" : "flex-1")}>
         {queue.slice(0, 200).map((t, i) => (
           <li key={t.id}>
             <button
               onClick={() => onSelect(t.id)}
               className={cn(
-                "grid w-full grid-cols-[28px_1fr_44px] items-center gap-2 border-b border-white/5 px-3 py-1.5 text-left hover:bg-white/[0.03]",
+                "grid w-full grid-cols-[28px_1fr_44px] items-center gap-2 border-b border-white/5 px-4 py-1.5 text-left transition-colors duration-150 hover:bg-white/[0.03]",
                 selected?.id === t.id && "bg-amber-500/[0.07] outline outline-1 -outline-offset-1 outline-amber-500/50",
                 CLOSED.includes(t.status) && "opacity-40",
               )}
@@ -129,223 +130,243 @@ function DecisionPacket({ t, weights, setWeights, lens, setLens, ranks, act, now
     evidence: `${t.evidenceCount} report${t.evidenceCount === 1 ? "" : "s"}${t.photo ? ", photo" : ""}${t.verified ? ", field-verified" : ""}; trust-adjusted evidence: ${t.factors.evidence}/100.`,
   };
 
+  const slaPct = Math.min(100, Math.max(2, ((now - t.createdAt) / (t.sla.deadline - t.createdAt)) * 100));
+  const slaBar = t.sla.state === "breached" || t.sla.state === "missed" ? "bg-red-500" : t.sla.state === "at-risk" ? "bg-amber-500" : "bg-emerald-500";
+
+  // Layout: fixed header (what + how urgent) → scrolling body ordered by decision need
+  // (facts, deadline, why this score, evidence) → pinned action bar that is always visible.
   return (
-    <section className="max-h-[72%] shrink-0 overflow-y-auto border-t border-amber-500/30 bg-[#0b0c10]">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-3 border-b border-white/5 px-3 py-2">
-        <div className="min-w-0">
-          <div className="font-mono text-[10px] tracking-widest text-amber-500/90">
-            DECISION PACKET · #{t.id} · {CATEGORY_LABEL[t.category].toUpperCase()}
+    <section className="flex min-h-0 flex-1 flex-col border-t border-amber-500/40 bg-[#0b0c10]">
+      <header className="flex shrink-0 items-start gap-4 border-b border-white/10 px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <div className="font-mono text-[10px] tracking-[0.18em] text-amber-500/90">
+            {t.id} · {CATEGORY_LABEL[t.category].toUpperCase()} · {t.locality.toUpperCase()}
           </div>
-          <div className="truncate text-sm text-zinc-100">{t.title}</div>
-          <div className="truncate text-[11px] text-zinc-500">{t.note}</div>
+          <div className="mt-0.5 truncate text-[15px] font-medium text-zinc-50">{t.title}</div>
+          {t.note && <div className="truncate text-xs text-zinc-500">{t.note}</div>}
         </div>
-        <div className="text-right">
+        <div className="shrink-0 text-right">
           <div className="font-mono text-3xl leading-none font-bold tabular-nums" style={{ color: BAND_COLOR[t.band] }}>
             {t.score}
           </div>
-          <div className="font-mono text-[10px] tracking-widest" style={{ color: BAND_COLOR[t.band] }}>
+          <div className="mt-1 font-mono text-[10px] tracking-widest" style={{ color: BAND_COLOR[t.band] }}>
             {t.band.toUpperCase()}
           </div>
         </div>
-      </div>
+      </header>
 
-      {/* Policy lens */}
-      <div className="border-b border-white/5 px-3 py-2">
-        <div className="mb-1 flex items-center justify-between font-mono text-[9px] tracking-widest text-zinc-600">
-          <span>POLICY LENS {lens === "custom" && <span className="text-amber-500">· CUSTOM WEIGHTS</span>}</span>
-          <span>RANK UNDER LENS</span>
-        </div>
-        <div className="grid grid-cols-3 gap-1">
-          {POLICIES.map((p) => (
-            <button
-              key={p.id}
-              onClick={() => setLens(p.id)}
-              title={p.blurb}
-              aria-pressed={lens === p.id}
-              className={cn(
-                "flex items-center justify-between border px-2 py-1 font-mono text-[10px]",
-                lens === p.id ? "border-amber-500 bg-amber-500/10 text-amber-300" : "border-white/10 text-zinc-400 hover:border-white/25",
-              )}
-            >
-              {p.label.toUpperCase()}
-              <span className="text-zinc-100 tabular-nums">{ranks && !closed ? `#${ranks[p.id]}` : "—"}</span>
-            </button>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {/* Facts */}
+        <div className="grid grid-cols-4 border-b border-white/5">
+          {[
+            ["EST. COST", inr(t.costInr)],
+            ["EFFORT", `${t.effortHours} h`],
+            ["CREW ETA", `${t.etaMin} min`],
+            ["EVIDENCE", `${t.evidenceCount} rpt${t.photo ? " +photo" : ""}`],
+          ].map(([k, v]) => (
+            <div key={k} className="border-r border-white/5 px-4 py-2 last:border-r-0">
+              <div className="font-mono text-[9px] tracking-widest text-zinc-500">{k}</div>
+              <div className="mt-0.5 font-mono text-[13px] text-zinc-100 tabular-nums">{v}</div>
+            </div>
           ))}
         </div>
-      </div>
 
-      {/* Factor breakdown */}
-      <div className="px-3 pt-2">
-        <BreakdownBar t={t} h="h-2" />
-        <table className="mt-1.5 w-full font-mono text-[11px] tabular-nums">
-          <thead className="text-[9px] tracking-widest text-zinc-600">
-            <tr>
-              <th className="text-left font-normal">FACTOR</th>
-              <th className="w-10 text-right font-normal">RAW</th>
-              <th className="w-28 pl-3 text-left font-normal">WEIGHT</th>
-              <th className="w-12 text-right font-normal">PTS</th>
-            </tr>
-          </thead>
-          <tbody>
-            {FACTORS.map((f) => (
-              <tr key={f} className="h-[22px]">
-                <td className="text-zinc-300">
-                  <span className="mr-1.5 inline-block size-2 align-middle" style={{ background: FACTOR_COLOR[f] }} />
-                  {/* hover detail keeps the packet short enough for the action row to stay visible at 1080p */}
-                  <span title={factorReason[f]} className="cursor-help underline decoration-white/20 decoration-dotted underline-offset-2">
-                    {FACTOR_LABEL[f]}
-                  </span>
-                </td>
-                <td className="text-right text-zinc-400">{t.factors[f]}</td>
-                <td className="pl-3">
-                  <div className="flex items-center gap-2">
-                    <Slider
-                      aria-label={`${FACTOR_LABEL[f]} weight`}
-                      value={[weights[f]]}
-                      max={60}
-                      step={1}
-                      onValueChange={(v) => setWeights({ ...weights, [f]: Array.isArray(v) ? v[0] : v })}
-                      className="w-16"
-                    />
-                    <span className="w-7 text-right text-zinc-500">{Math.round((weights[f] / wSum) * 100)}%</span>
-                  </div>
-                </td>
-                <td className="text-right text-zinc-100">{t.breakdown[f].toFixed(1)}</td>
-              </tr>
-            ))}
-            {t.adjustments.map((a) => (
-              <tr key={a.label} className="h-[22px] text-[10px]">
-                <td colSpan={3} className="text-zinc-500">
-                  {a.pts >= 0 ? "＋" : "－"} {a.label}
-                </td>
-                <td className={cn("text-right", a.pts >= 0 ? "text-amber-400" : "text-red-400")}>
-                  {a.pts >= 0 ? "+" : ""}
-                  {a.pts.toFixed(1)}
-                </td>
-              </tr>
-            ))}
-            <tr className="h-6 border-t border-white/10 text-[11px]">
-              <td colSpan={3} title="Points = factor value × weight ÷ total weight. Base score is then adjusted for confidence, escalation, SLA timing and (Equity-First) ward service gap, rounded and capped at 0–100." className="text-zinc-400">
-                Base {t.raw.toFixed(1)} → priority score
-              </td>
-              <td className="text-right font-semibold" style={{ color: BAND_COLOR[t.band] }}>
-                {t.score}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      {/* Evidence confidence & reporter trust */}
-      <div className="mt-2 border-t border-white/5 px-3 py-2">
-        <div className="flex items-center gap-3 font-mono text-[10px] text-zinc-500">
-          <span className="flex items-center gap-1 tracking-widest">
-            <ConfIcon className={cn("size-3.5", t.confidence >= 0.85 ? "text-emerald-400" : t.confidence >= 0.6 ? "text-amber-400" : "text-red-400")} />
-            CONFIDENCE <span className="text-zinc-100 tabular-nums">{Math.round(t.confidence * 100)}%</span>
-          </span>
-          <span className="tracking-widest">
-            SOURCE <span className="text-zinc-300">{t.source.toUpperCase()}</span>
-          </span>
-          {t.source === "citizen" && (
-            <span className="tracking-widest">
-              REPORTER <span className={cn(t.trust < 0.8 ? "text-red-400" : t.trust >= 1.2 ? "text-emerald-400" : "text-zinc-300")}>{t.trustLabel.toUpperCase()} {t.trust.toFixed(2)}×</span>
-            </span>
+        {/* Deadline & ownership */}
+        <Section title="72 H SLA" right={<span className="text-zinc-500">OWNER <span className={cn(level ? "text-red-300" : "text-zinc-200")}>{t.authority}</span></span>}>
+          <div className={cn("font-mono text-xs font-semibold", SLA_TONE[t.sla.state])}>{t.sla.applies ? formatSla(t.sla) : "Not applicable (non-critical class)"}</div>
+          {t.sla.applies && (
+            <div className="mt-1.5 h-1 bg-white/5">
+              <div className={cn("h-full transition-all duration-300", slaBar)} style={{ width: `${slaPct}%` }} />
+            </div>
           )}
-        </div>
-        <div className="mt-1.5 flex flex-wrap gap-1">
-          {t.flags.map((f) => (
-            <span key={f.text} className={cn("border px-1.5 py-0.5 text-[10px]", { good: "border-emerald-500/30 text-emerald-300/90", warn: "border-amber-500/40 text-amber-300", bad: "border-red-500/50 text-red-300" }[f.tone])}>
-              {f.text}
-            </span>
-          ))}
-          {t.reasons.map((r) => (
-            <span key={r} className="border border-white/10 px-1.5 py-0.5 text-[10px] text-zinc-400">
-              {r}
-            </span>
-          ))}
-        </div>
-      </div>
+          {(t.escalations?.length ?? 0) > 0 && (
+            <ol className="mt-2 space-y-0.5 font-mono text-[10px] text-zinc-400">
+              {t.escalations!.slice(-3).map((e) => (
+                <li key={e.at + e.reason} className="truncate">
+                  <span className="text-red-400">↑ {AUTHORITIES[e.level]}</span> · {e.reason} · {Math.max(0, Math.round((now - e.at) / 60_000))} min ago
+                </li>
+              ))}
+              {breaches > 0 && <li className="text-red-400/80">Breach flag: {breaches} automatic escalation{breaches > 1 ? "s" : ""}</li>}
+            </ol>
+          )}
+          {!closed && level < AUTHORITIES.length - 1 && (
+            <form
+              className="mt-2 flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                act(t.id, { escalate: reason.trim() || defaultReason });
+                setReason("");
+              }}
+            >
+              <input
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder={defaultReason}
+                aria-label="Escalation reason"
+                className="h-7 min-w-0 flex-1 border border-white/10 bg-transparent px-2 text-[11px] outline-none placeholder:text-zinc-600 focus:border-red-500/50"
+              />
+              <button
+                title={`Escalate to ${AUTHORITIES[level + 1]}`}
+                className="flex h-7 shrink-0 items-center gap-1.5 border border-red-500/50 bg-red-500/10 px-2.5 font-mono text-[10px] tracking-wider text-red-300 transition-colors duration-150 hover:bg-red-500/20"
+              >
+                <ArrowUpCircle className="size-3" /> ESCALATE → {AUTHORITIES[level + 1].split(",")[0].toUpperCase()}
+              </button>
+            </form>
+          )}
+        </Section>
 
-      {/* SLA & escalation */}
-      <div className="border-t border-white/5 px-3 py-2">
-        <div className="flex items-center justify-between font-mono text-[10px]">
-          <span className="tracking-widest text-zinc-500">
-            72 H SLA{" "}
-            <span className={cn("font-semibold", SLA_TONE[t.sla.state])}>{t.sla.applies ? formatSla(t.sla) : "n/a (non-critical class)"}</span>
-          </span>
-          <span className="text-zinc-500">
-            OWNER <span className={cn(level ? "text-red-300" : "text-zinc-200")}>{t.authority}</span>
-          </span>
-        </div>
-        {t.sla.applies && (
-          <div className="mt-1 h-1 bg-white/5">
-            <div
-              className={cn("h-full", t.sla.state === "breached" || t.sla.state === "missed" ? "bg-red-500" : t.sla.state === "at-risk" ? "bg-amber-500" : "bg-emerald-500")}
-              style={{ width: `${Math.min(100, Math.max(2, ((now - t.createdAt) / (t.sla.deadline - t.createdAt)) * 100))}%` }}
-            />
-          </div>
-        )}
-        {(t.escalations?.length ?? 0) > 0 && (
-          <ol className="mt-1.5 space-y-0.5 font-mono text-[10px] text-zinc-400">
-            {t.escalations!.slice(-3).map((e) => (
-              <li key={e.at + e.reason}>
-                <span className="text-red-400">↑ {AUTHORITIES[e.level]}</span> · {e.reason} · {Math.max(0, Math.round((now - e.at) / 60_000))} min ago
-              </li>
+        {/* Why this score */}
+        <Section title="WHY THIS SCORE" right={lens === "custom" ? <span className="text-amber-500">CUSTOM WEIGHTS</span> : <span>RANK UNDER LENS</span>}>
+          <div className="grid grid-cols-3 gap-1.5">
+            {POLICIES.map((p) => (
+              <button
+                key={p.id}
+                onClick={() => setLens(p.id)}
+                title={p.blurb}
+                aria-pressed={lens === p.id}
+                className={cn(
+                  "flex items-center justify-between border px-2 py-1 font-mono text-[10px] transition-colors duration-150",
+                  lens === p.id ? "border-amber-500 bg-amber-500/10 text-amber-300" : "border-white/10 text-zinc-400 hover:border-white/25",
+                )}
+              >
+                {p.label.toUpperCase()}
+                <span className="text-zinc-100 tabular-nums">{ranks && !closed ? `#${ranks[p.id]}` : "—"}</span>
+              </button>
             ))}
-            {breaches > 0 && <li className="text-red-400/80">Breach flag: {breaches} automatic escalation{breaches > 1 ? "s" : ""}</li>}
-          </ol>
-        )}
-        {!closed && level < AUTHORITIES.length - 1 && (
-          <form
-            className="mt-1.5 flex gap-1"
-            onSubmit={(e) => {
-              e.preventDefault();
-              act(t.id, { escalate: reason.trim() || defaultReason });
-              setReason("");
-            }}
-          >
-            <input
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder={`Reason: ${defaultReason}`}
-              aria-label="Escalation reason"
-              className="h-7 min-w-0 flex-1 border border-white/10 bg-transparent px-2 text-[11px] outline-none placeholder:text-zinc-600 focus:border-red-500/50"
-            />
-            <button className="flex h-7 items-center gap-1 border border-red-500/50 bg-red-500/10 px-2 font-mono text-[10px] text-red-300 hover:bg-red-500/20">
-              <ArrowUpCircle className="size-3" /> ESCALATE TO {AUTHORITIES[level + 1].split(",")[0].toUpperCase()}
-            </button>
-          </form>
-        )}
-      </div>
-
-      {/* Cost / ETA */}
-      <div className="grid grid-cols-4 border-y border-white/5 font-mono text-[10px] text-zinc-500">
-        {[
-          ["EST. COST", inr(t.costInr)],
-          ["EFFORT", `${t.effortHours} h`],
-          ["CREW ETA", `${t.etaMin} min`],
-          ["EVIDENCE", `${t.evidenceCount} rpt${t.photo ? " +photo" : ""}`],
-        ].map(([k, v]) => (
-          <div key={k} className="border-r border-white/5 px-3 py-1.5 last:border-r-0">
-            <div className="tracking-widest">{k}</div>
-            <div className="text-[13px] text-zinc-100 tabular-nums">{v}</div>
           </div>
-        ))}
+          <div className="mt-3">
+            <BreakdownBar t={t} h="h-1.5" />
+          </div>
+          <table className="mt-2 w-full font-mono text-[11px] tabular-nums">
+            <thead className="text-[9px] tracking-widest text-zinc-600">
+              <tr>
+                <th className="pb-1 text-left font-normal">FACTOR</th>
+                <th className="w-10 pb-1 text-right font-normal">RAW</th>
+                <th className="w-28 pb-1 pl-4 text-left font-normal">WEIGHT</th>
+                <th className="w-12 pb-1 text-right font-normal">PTS</th>
+              </tr>
+            </thead>
+            <tbody>
+              {FACTORS.map((f) => (
+                <tr key={f} className="h-6">
+                  <td className="text-zinc-300">
+                    <span className="mr-2 inline-block size-2 align-middle" style={{ background: FACTOR_COLOR[f] }} />
+                    <span title={factorReason[f]} className="cursor-help underline decoration-white/20 decoration-dotted underline-offset-2">
+                      {FACTOR_LABEL[f]}
+                    </span>
+                  </td>
+                  <td className="text-right text-zinc-400">{t.factors[f]}</td>
+                  <td className="pl-4">
+                    <div className="flex items-center gap-2">
+                      <Slider
+                        aria-label={`${FACTOR_LABEL[f]} weight`}
+                        value={[weights[f]]}
+                        max={60}
+                        step={1}
+                        onValueChange={(v) => setWeights({ ...weights, [f]: Array.isArray(v) ? v[0] : v })}
+                        className="w-16"
+                      />
+                      <span className="w-7 text-right text-zinc-500">{Math.round((weights[f] / wSum) * 100)}%</span>
+                    </div>
+                  </td>
+                  <td className="text-right text-zinc-100">{t.breakdown[f].toFixed(1)}</td>
+                </tr>
+              ))}
+              {t.adjustments.map((a) => (
+                <tr key={a.label} className="h-5 text-[10px]">
+                  <td colSpan={3} className="text-zinc-500">
+                    {a.pts >= 0 ? "＋" : "－"} {a.label}
+                  </td>
+                  <td className={cn("text-right", a.pts >= 0 ? "text-amber-400" : "text-red-400")}>
+                    {a.pts >= 0 ? "+" : ""}
+                    {a.pts.toFixed(1)}
+                  </td>
+                </tr>
+              ))}
+              <tr className="h-7 border-t border-white/10">
+                <td colSpan={3} title="Points = factor value × weight ÷ total weight. Base score is then adjusted for confidence, escalation, SLA timing and (Equity-First) ward service gap, rounded and capped at 0–100." className="text-zinc-400">
+                  Base {t.raw.toFixed(1)} → priority score
+                </td>
+                <td className="text-right font-semibold" style={{ color: BAND_COLOR[t.band] }}>
+                  {t.score}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </Section>
+
+        {/* Evidence & trust */}
+        <Section
+          title="EVIDENCE & TRUST"
+          right={
+            <span className="flex items-center gap-1">
+              <ConfIcon className={cn("size-3.5", t.confidence >= 0.85 ? "text-emerald-400" : t.confidence >= 0.6 ? "text-amber-400" : "text-red-400")} />
+              CONFIDENCE <span className="text-zinc-100 tabular-nums">{Math.round(t.confidence * 100)}%</span>
+            </span>
+          }
+        >
+          <div className="flex gap-4 font-mono text-[10px] tracking-widest text-zinc-500">
+            <span>
+              SOURCE <span className="text-zinc-300">{t.source.toUpperCase()}</span>
+            </span>
+            {t.source === "citizen" && (
+              <span>
+                REPORTER <span className={cn(t.trust < 0.8 ? "text-red-400" : t.trust >= 1.2 ? "text-emerald-400" : "text-zinc-300")}>{t.trustLabel.toUpperCase()} {t.trust.toFixed(2)}×</span>
+              </span>
+            )}
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {t.flags.map((f) => (
+              <span key={f.text} className={cn("border px-1.5 py-0.5 text-[10px]", { good: "border-emerald-500/30 text-emerald-300/90", warn: "border-amber-500/40 text-amber-300", bad: "border-red-500/50 text-red-300" }[f.tone])}>
+                {f.text}
+              </span>
+            ))}
+            {t.reasons.map((r) => (
+              <span key={r} className="border border-white/10 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                {r}
+              </span>
+            ))}
+          </div>
+        </Section>
       </div>
 
-      {/* Actions */}
-      <div className="grid grid-cols-4 gap-1 px-3 py-2">
-        <ActBtn icon={CheckCircle2} label="Verify" on={() => act(t.id, { status: "verified" })} disabled={t.verified || closed} />
-        <ActBtn icon={Truck} label="Dispatch" on={() => act(t.id, { status: "dispatched" })} disabled={t.status === "dispatched" || closed} hot={t.dispatchReady && t.status !== "dispatched" && t.status !== "stabilized"} />
-        <ActBtn icon={Construction} label="Stabilize" on={() => act(t.id, { status: "stabilized" })} disabled={t.status === "stabilized" || closed} />
-        <ActBtn icon={Wrench} label="Resolve" on={() => act(t.id, { status: "resolved" })} disabled={closed} />
-        <ActBtn icon={Copy} label="Flag dup" on={() => act(t.id, { flag: "duplicate" })} disabled={closed} danger />
-        <ActBtn icon={ShieldAlert} label="Flag false" on={() => act(t.id, { flag: "false" })} disabled={closed} danger />
-        <ActBtn icon={CircleDot} label="Reopen" on={() => act(t.id, { status: "open" })} disabled={t.status === "open"} />
-        <div className="flex items-center justify-center font-mono text-[9px] text-zinc-600">{t.dispatchReady ? "DISPATCH-READY" : "DISPATCH GATED"}</div>
-      </div>
+      {/* Actions: pinned, primary row first, review/correction actions below */}
+      <footer className="shrink-0 border-t border-white/10 bg-[#0b0c10] px-4 py-2.5">
+        <div className="grid grid-cols-4 gap-1.5">
+          <ActBtn icon={CheckCircle2} label="Verify" on={() => act(t.id, { status: "verified" })} disabled={t.verified || closed} />
+          <ActBtn icon={Truck} label="Dispatch" on={() => act(t.id, { status: "dispatched" })} disabled={t.status === "dispatched" || closed} hot={t.dispatchReady && t.status !== "dispatched" && t.status !== "stabilized"} />
+          <ActBtn icon={Construction} label="Stabilize" on={() => act(t.id, { status: "stabilized" })} disabled={t.status === "stabilized" || closed} />
+          <ActBtn icon={Wrench} label="Resolve" on={() => act(t.id, { status: "resolved" })} disabled={closed} />
+        </div>
+        <div className="mt-2 flex items-center gap-4 font-mono text-[10px] tracking-wider">
+          <TextBtn icon={Copy} label="Flag duplicate" on={() => act(t.id, { flag: "duplicate" })} disabled={closed} />
+          <TextBtn icon={ShieldAlert} label="Flag false" on={() => act(t.id, { flag: "false" })} disabled={closed} />
+          <TextBtn icon={CircleDot} label="Reopen" on={() => act(t.id, { status: "open" })} disabled={t.status === "open"} />
+          <span className={cn("ml-auto", t.dispatchReady ? "text-emerald-400/80" : "text-zinc-600")}>{t.dispatchReady ? "● DISPATCH-READY" : "○ DISPATCH GATED"}</span>
+        </div>
+      </footer>
     </section>
+  );
+}
+
+function Section({ title, right, children }: { title: string; right?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="border-b border-white/5 px-4 py-3">
+      <div className="mb-2 flex items-center justify-between font-mono text-[9px] tracking-[0.18em] text-zinc-500">
+        <span>{title}</span>
+        {right}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function TextBtn({ icon: Icon, label, on, disabled }: { icon: typeof Truck; label: string; on: () => void; disabled?: boolean }) {
+  return (
+    <button onClick={on} disabled={disabled} className="flex items-center gap-1 text-zinc-500 uppercase transition-colors duration-150 hover:text-red-300 disabled:opacity-30 disabled:hover:text-zinc-500">
+      <Icon className="size-3" />
+      {label}
+    </button>
   );
 }
 
@@ -355,7 +376,7 @@ function ActBtn({ icon: Icon, label, on, disabled, hot, danger }: { icon: typeof
       onClick={on}
       disabled={disabled}
       className={cn(
-        "flex h-7 items-center justify-center gap-1.5 border border-white/10 font-mono text-[10px] tracking-wider text-zinc-300 uppercase hover:border-white/25 hover:bg-white/5 disabled:opacity-30",
+        "flex h-8 items-center justify-center gap-1.5 border border-white/10 font-mono text-[10px] tracking-wider text-zinc-300 uppercase transition-colors duration-150 hover:border-white/25 hover:bg-white/5 disabled:opacity-30",
         hot && !disabled && "border-amber-500/60 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20",
         danger && !disabled && "text-red-300/90 hover:border-red-500/50",
       )}
