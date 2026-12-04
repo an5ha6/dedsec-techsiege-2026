@@ -5,6 +5,7 @@ import { PATCH, POST } from "../app/api/reports/route";
 import { GET as reporterGet } from "../app/api/reporter/route";
 import { POST as simulate } from "../app/api/simulate/route";
 import { all } from "./store";
+import { citizenStatus, fromServer, toEvidence } from "./citizen-sync";
 import {
   adjustTrust,
   applyAutoEscalation,
@@ -186,6 +187,20 @@ async function checkApiInputs() {
   assert.equal(corrBody.kind, "corroborated");
   assert.equal(corrBody.report.id, "MNG-1001");
   assert.ok(corrBody.report.effectiveEvidenceTrust > 1, "corroboration adds evidence trust");
+
+  // /citizen reports map onto the evidence API and come back trackable.
+  const citizen = { id: "MNG-2026-00001", type: "Pothole" as const, title: "Pothole", description: "Deep pothole by the bus stop", severity: 4, locationName: "Kadri Park Road", latitude: 12.8851, longitude: 74.8563, status: "reported" as const, reportedAt: new Date().toISOString() };
+  const ev = toEvidence(citizen, `cit-${Date.now()}`, Date.now())!;
+  assert.equal(ev.category, "road");
+  assert.equal(ev.locality, "Kadri");
+  assert.equal(toEvidence({ ...citizen, type: "Garbage" }, "cit-x1234", 0), null, "garbage stays local");
+  assert.equal(toEvidence({ ...citizen, latitude: 12.6, longitude: 74.5 }, "cit-x1234", 0)!.lat, undefined, "out-of-area pins fall back to locality centre");
+  const sent = await POST(new Request("http://localhost/api/reports", { method: "POST", body: JSON.stringify(ev) }));
+  assert.equal(sent.status, 201, "citizen evidence is accepted");
+  const back = fromServer((await sent.json()).report);
+  assert.equal(back.type, "Pothole");
+  assert.equal(back.status, "reported");
+  assert.equal(citizenStatus("stabilized"), "in-progress");
 
   // Stress test adds 500 alerts next to live reports, and RESET removes only those.
   const before = all().length;
