@@ -109,40 +109,44 @@ export function AuditView({
         </Card>
 
         <div className="grid min-h-0 grid-rows-[1.15fr_1fr] gap-4">
-          <Card title="Civic RTI Request Queue" subtitle={`Illustrative sample requests · ${RTI_DAYS}-day statutory reply window`} icon={FileClock}>
-            <div className="flex h-full flex-col gap-2">
+          <Card title="Civic RTI Request Queue" subtitle={`Illustrative sample requests · ${RTI_DAYS}-day reply window · exports anonymized CSV + JSON`} icon={FileClock}>
+            <ul className="h-full divide-y divide-white/[0.06] overflow-y-auto">
               {RTI_REQUESTS.map((r) => {
                 const done = isFulfilled(r.id, ledger);
                 const n = rtiScope(r, queue).length;
                 const left = rtiDaysLeft(r);
                 return (
-                  <div key={r.id} className={cn("flex min-h-0 flex-1 items-center gap-3 rounded-lg border px-3 transition-colors duration-300", done ? "border-emerald-500/30 bg-emerald-500/[0.05]" : "border-white/10 bg-white/[0.02]")}>
+                  <li key={r.id} className="flex items-center gap-4 py-3 first:pt-0">
+                    <span className={cn("size-2 shrink-0 rounded-full", done ? "bg-emerald-400" : left <= 7 ? "bg-red-500" : "bg-amber-500")} />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 text-xs">
-                        <span className="font-mono text-zinc-400">{r.id}</span>
-                        <span className={cn("rounded px-1.5 py-px tabular-nums", done ? "text-emerald-300" : left <= 7 ? "bg-red-500/15 text-red-300" : "text-zinc-500")}>{done ? "fulfilled" : `${left} d left`}</span>
-                      </div>
-                      <div className="truncate text-sm text-zinc-100" title={r.subject}>
+                      <div className="truncate text-[15px] text-zinc-100" title={r.subject}>
                         {r.subject}
                       </div>
-                      <div className="text-xs text-zinc-500">
-                        {n} matching case{n === 1 ? "" : "s"} in live records
+                      <div className="mt-0.5 flex items-center gap-2 text-xs text-zinc-500 tabular-nums">
+                        <span className="font-mono">{r.id}</span>
+                        <span>·</span>
+                        <span>
+                          {n} case{n === 1 ? "" : "s"}
+                        </span>
+                        <span>·</span>
+                        <span className={done ? "text-emerald-400" : left <= 7 ? "text-red-400" : undefined}>{done ? "fulfilled" : `${left} days left`}</span>
                       </div>
                     </div>
                     <button
                       onClick={() => fulfil(r)}
+                      title={done ? "Export the audit packet again (CSV + JSON)" : "Fulfil and export the audit packet (CSV + JSON)"}
                       className={cn(
-                        "flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs transition-colors duration-200",
+                        "flex w-[104px] shrink-0 items-center justify-center gap-1.5 rounded-md border py-1.5 text-xs transition-colors duration-200",
                         done ? "border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10" : "border-amber-500/50 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20",
                       )}
                     >
                       {done ? <CheckCircle2 className="size-3.5" /> : <Download className="size-3.5" />}
-                      {done ? "Re-export Packet" : "Fulfill & Export Audit Packet (CSV/JSON)"}
+                      {done ? "Fulfilled" : "Fulfil"}
                     </button>
-                  </div>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           </Card>
 
           <Card title="Anonymized Enterprise Risk API" subtitle="Illustrative B2B subscribers · ward-level feed only" icon={ShieldCheck}>

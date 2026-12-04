@@ -21,10 +21,10 @@ export interface RtiRequest {
 
 /** Illustrative sample requests: no real applicants. */
 export const RTI_REQUESTS: RtiRequest[] = [
-  { id: "RTI/MCC/2026/0412", subject: "Storm-drain repair spend and status, Ward 29 Kodialbail", receivedDaysAgo: 24, localities: ["Kodialbail"], categories: ["drain"] },
-  { id: "RTI/MCC/2026/0431", subject: "Padil railway underpass flooding: complaints and action timeline", receivedDaysAgo: 13, localities: ["Padil"], categories: ["drain", "road"] },
-  { id: "RTI/MCC/2026/0447", subject: "Street-light outages and response times, Pandeshwar and Kankanady", receivedDaysAgo: 6, localities: ["Pandeshwar", "Kankanady"], categories: ["lighting"] },
-  { id: "RTI/MCC/2026/0455", subject: "SLA breaches escalated beyond the Ward Engineer, city-wide", receivedDaysAgo: 2, escalatedOnly: true },
+  { id: "RTI/MCC/2026/0412", subject: "Ward 29 Kodialbail storm-drain repair spend", receivedDaysAgo: 24, localities: ["Kodialbail"], categories: ["drain"] },
+  { id: "RTI/MCC/2026/0431", subject: "Padil underpass flooding: action timeline", receivedDaysAgo: 13, localities: ["Padil"], categories: ["drain", "road"] },
+  { id: "RTI/MCC/2026/0447", subject: "Street-light outage response times", receivedDaysAgo: 6, localities: ["Pandeshwar", "Kankanady"], categories: ["lighting"] },
+  { id: "RTI/MCC/2026/0455", subject: "City-wide SLA breaches and escalations", receivedDaysAgo: 2, escalatedOnly: true },
 ];
 
 export const rtiDaysLeft = (r: RtiRequest) => RTI_DAYS - r.receivedDaysAgo;

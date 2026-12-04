@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { Activity, BarChart3, Check, Copy, FileText, Globe, Map as MapIcon, Radio, ScrollText, Smartphone, Terminal, Zap } from "lucide-react";
+import { Activity, BarChart3, Check, Copy, ExternalLink, FileText, Map as MapIcon, Radio, ScrollText, Siren, Smartphone, Terminal } from "lucide-react";
 import { CATEGORY_LABEL, CLOSED, TOTAL_CREWS, locality, type Category, type LedgerEntry, type Report } from "@/lib/domain";
 import { applyPatch, buildQueue, cluster, DEFAULT_WEIGHTS, FACTOR_LABEL, generateAlerts, lensRanks, median, parseCommand, POLICIES, type Patch, type PolicyId, type Weights } from "@/lib/triage";
 import { clientEntry, mergeLedger, patchReport, useReports } from "@/lib/use-reports";
@@ -29,7 +29,9 @@ export function CommandCenter() {
   const [focus, setFocus] = useState<{ lat: number; lng: number; zoom: number; nonce: number } | null>(null);
   const [sim, setSim] = useState<Sim | null>(null);
   const [cmd, setCmd] = useState("");
-  const [reply, setReply] = useState("Try: prioritize drains · focus Kodialbail · dispatch top critical · safety first · escalate overdue");
+  const [reply, setReply] = useState("");
+  const [replyOpen, setReplyOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [tiles, setTiles] = useState<Tiles>("loading");
   const [lan, setLan] = useState<string>("");
   const [pub, setPub] = useState<string | null>(null);
@@ -58,6 +60,17 @@ export function CommandCenter() {
       clearInterval(s);
     };
   }, []);
+
+  // Commander replies show as a short-lived toast under the command bar instead of a permanent header line.
+  useEffect(() => {
+    if (!replyOpen) return;
+    const t = setTimeout(() => setReplyOpen(false), 7000);
+    return () => clearTimeout(t);
+  }, [replyOpen, reply]);
+  function say(msg: string) {
+    setReply(msg);
+    setReplyOpen(true);
+  }
 
   // New field evidence: select it (adjust-state-during-render, no effect needed).
   const [seenLast, setSeenLast] = useState(last);
@@ -143,7 +156,7 @@ export function CommandCenter() {
   function stress() {
     if (sim) {
       setSim(null);
-      setReply("Simulation cleared.");
+      say("Simulation cleared.");
       log({ actor: "OPERATOR", kind: "POLICY", action: "simulation cleared", justification: "500 synthetic alerts removed" });
       return;
     }
@@ -154,7 +167,7 @@ export function CommandCenter() {
     const ms = performance.now() - t0;
     setSim({ reports: alerts, ms, clusters: cl.length });
     log({ actor: "OPERATOR", kind: "EVIDENCE", action: "stress test: 500 alerts", justification: `Triaged + clustered in ${ms.toFixed(1)} ms` });
-    setReply(`500 alerts triaged + clustered in ${ms.toFixed(2)} ms → ${cl.filter((c) => c.count >= 3).length} hotspots, ${q.filter((x) => x.band === "critical").length} critical.`);
+    say(`500 alerts triaged + clustered in ${ms.toFixed(2)} ms → ${cl.filter((c) => c.count >= 3).length} hotspots, ${q.filter((x) => x.band === "critical").length} critical.`);
     setFocus({ lat: 12.9, lng: 74.85, zoom: 12, nonce: Date.now() });
   }
 
@@ -206,7 +219,7 @@ export function CommandCenter() {
       msg = "Filters and weights reset.";
       policy = "filters + weights reset";
     } else msg = "Unknown command. Try: prioritize drains · focus Kodialbail · dispatch top critical · safety first · escalate overdue · reset";
-    setReply(msg);
+    say(msg);
     if (policy) log({ actor: "COMMANDER", kind: "POLICY", action: policy, justification: `${by.reason} → ${msg}`.slice(0, 240) });
     setCmd("");
   }
@@ -244,60 +257,102 @@ export function CommandCenter() {
           ))}
         </div>
 
-        <form onSubmit={run} className="flex h-8 max-w-xl flex-1 items-center gap-2 border border-white/10 bg-white/[0.02] px-2 focus-within:border-amber-500/50">
-          <Terminal className="size-3.5 text-amber-500" />
-          <input
-            value={cmd}
-            onChange={(e) => setCmd(e.target.value)}
-            placeholder="AI Commander › prioritize drains"
-            aria-label="AI Commander command"
-            className="h-full flex-1 bg-transparent font-mono text-xs outline-none placeholder:text-zinc-600"
-          />
-          <kbd className="font-mono text-[10px] text-zinc-600">↵</kbd>
-        </form>
-        <div className="min-w-0 flex-1 truncate font-mono text-[11px] text-zinc-400">{reply}</div>
+        <div className="relative max-w-xl min-w-0 flex-1">
+          <form onSubmit={run} className="flex h-8 items-center gap-2 border border-white/10 bg-white/[0.02] px-2 focus-within:border-amber-500/50">
+            <Terminal className="size-3.5 shrink-0 text-amber-500" />
+            <input
+              value={cmd}
+              onChange={(e) => setCmd(e.target.value)}
+              placeholder="AI Commander › prioritize drains · focus Kodialbail"
+              aria-label="AI Commander command"
+              className="h-full min-w-0 flex-1 bg-transparent font-mono text-xs outline-none placeholder:text-zinc-600"
+            />
+            <kbd className="font-mono text-[10px] text-zinc-600">↵</kbd>
+          </form>
+          {replyOpen && reply && (
+            <div role="status" className="absolute top-10 right-0 left-0 z-[700] animate-in border border-amber-500/40 bg-[#0b0c0f]/95 px-3 py-2 font-mono text-[11px] text-zinc-200 shadow-xl duration-200 fade-in slide-in-from-top-1">
+              {reply}
+            </div>
+          )}
+        </div>
 
-        <div className="flex items-center gap-3 font-mono text-[10px] tracking-wider">
-          <Status ok={link === "live"} label={link === "live" ? "SSE LIVE" : link === "offline" ? "SSE RETRY" : "SSE …"} />
-          <Status ok={tiles === "online"} warn={tiles === "offline"} label={tiles === "offline" ? "OFFLINE GRID" : tiles === "online" ? "TILES" : "TILES …"} />
+        <div className="ml-auto flex shrink-0 items-center gap-4 font-mono text-[10px] tracking-wider whitespace-nowrap">
+          <span
+            className="flex items-center gap-1.5 text-zinc-400"
+            title={`Live sync: ${link === "live" ? "connected" : link === "offline" ? "reconnecting" : "connecting"} · Map tiles: ${tiles === "online" ? "online" : tiles === "offline" ? "offline grid" : "loading"}`}
+          >
+            <span className={cn("size-1.5 rounded-full", link === "live" ? "bg-emerald-400" : link === "offline" ? "bg-amber-500" : "bg-zinc-600")} />
+            {link === "live" ? "LIVE" : link === "offline" ? "RETRY" : "SYNC"}
+            {tiles === "offline" && <span className="ml-1 text-amber-400">· OFFLINE MAP</span>}
+          </span>
           <span className="text-zinc-400 tabular-nums">{clock} IST</span>
         </div>
 
-        {pub ? (
-          <div className="flex items-center border border-emerald-500/40 font-mono text-[10px]">
-            <a href={`${pub}/citizen`} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 px-2 py-1 text-emerald-300 hover:text-emerald-100" title={`Public link for any phone on any network · LAN: ${lan}`}>
-              <Globe className="size-3" /> {pub.replace(/^https?:\/\//, "")}
-            </a>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <div className="relative">
             <button
-              onClick={() => {
-                void navigator.clipboard?.writeText(`${pub}/citizen`).then(() => {
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1500);
-                });
-              }}
-              aria-label="Copy public link"
-              className="border-l border-emerald-500/40 px-1.5 py-1 text-emerald-300 hover:text-emerald-100"
+              onClick={() => setShareOpen((o) => !o)}
+              aria-label="Citizen reporting link"
+              title={pub ? "Citizen reporting link (any network)" : "Field reporting link (same Wi-Fi)"}
+              className={cn("grid size-8 place-items-center border transition-colors duration-200", pub ? "border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10" : "border-white/10 text-zinc-400 hover:text-zinc-100")}
             >
-              {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+              <Smartphone className="size-4" />
             </button>
+            {shareOpen && (
+              <>
+                <button aria-label="Close link panel" className="fixed inset-0 z-[690] cursor-default" onClick={() => setShareOpen(false)} />
+                <div className="absolute top-10 right-0 z-[700] w-80 animate-in border border-white/15 bg-[#0b0c0f] p-3 font-sans shadow-2xl duration-200 fade-in slide-in-from-top-1">
+                  <div className="font-mono text-[10px] tracking-[0.18em] text-zinc-500">{pub ? "CITIZEN LINK · ANY NETWORK" : "FIELD LINK · SAME WI-FI"}</div>
+                  <div className="mt-1.5 truncate font-mono text-xs text-zinc-100" title={pub ? `${pub}/citizen` : lan || "/field"}>
+                    {(pub ? `${pub}/citizen` : lan || "/field").replace(/^https?:\/\//, "")}
+                  </div>
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(pub ? `${pub}/citizen` : lan || "/field").then(() => {
+                          setCopied(true);
+                          setTimeout(() => setCopied(false), 1500);
+                        });
+                      }}
+                      className="flex flex-1 items-center justify-center gap-1.5 border border-white/15 py-1.5 text-xs text-zinc-200 transition-colors duration-200 hover:bg-white/[0.06]"
+                    >
+                      {copied ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />} {copied ? "Copied" : "Copy link"}
+                    </button>
+                    <a
+                      href={pub ? `${pub}/citizen` : lan || "/field"}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex flex-1 items-center justify-center gap-1.5 border border-white/15 py-1.5 text-xs text-zinc-200 transition-colors duration-200 hover:bg-white/[0.06]"
+                    >
+                      <ExternalLink className="size-3.5" /> Open
+                    </a>
+                  </div>
+                  {pub && <p className="mt-2 text-[11px] text-zinc-500">Anyone with this link can submit reports. Share with the team only.</p>}
+                </div>
+              </>
+            )}
           </div>
-        ) : (
-          <a href="/field" target="_blank" className="flex items-center gap-1.5 border border-white/10 px-2 py-1 font-mono text-[10px] text-zinc-400 hover:text-zinc-100" title="Open on a phone on the same Wi-Fi">
-            <Smartphone className="size-3" /> {lan.replace(/^https?:\/\//, "") || "/field"}
-          </a>
-        )}
-        <button
-          onClick={stress}
-          className={cn(
-            "flex h-8 items-center gap-1.5 border px-3 font-mono text-[11px] tracking-wider",
-            sim ? "border-white/20 text-zinc-300 hover:bg-white/5" : "border-crimson/70 bg-crimson/10 text-red-300 hover:bg-crimson/20",
-          )}
-        >
-          <Zap className="size-3.5" /> {sim ? `CLEAR SIM · ${sim.ms.toFixed(1)} ms` : "SIMULATE 500 CITY ALERTS"}
-        </button>
-        <button onClick={() => setDecl(true)} className="flex h-8 items-center gap-1.5 border border-white/10 px-2 font-mono text-[10px] text-zinc-400 hover:text-zinc-100">
-          <FileText className="size-3.5" /> DECLARATIONS
-        </button>
+          <button
+            onClick={stress}
+            aria-label={sim ? "Clear emergency simulation" : "Emergency beacon: simulate 500 city alerts"}
+            title={sim ? `Clear simulation · 500 alerts triaged in ${sim.ms.toFixed(1)} ms` : "Emergency beacon: simulate 500 city alerts"}
+            className={cn(
+              "relative grid size-8 place-items-center border transition-colors duration-200",
+              sim ? "border-red-500 bg-red-500/20 text-red-200" : "border-red-500/50 bg-red-500/10 text-red-400 hover:bg-red-500/20",
+            )}
+          >
+            {sim && <span className="absolute inset-0 animate-ping border border-red-500/60" />}
+            <Siren className="size-4" />
+          </button>
+          <button
+            onClick={() => setDecl(true)}
+            aria-label="Declarations"
+            title="Declarations"
+            className="grid size-8 place-items-center border border-white/10 text-zinc-400 transition-colors duration-200 hover:text-zinc-100"
+          >
+            <FileText className="size-4" />
+          </button>
+        </div>
       </header>
 
       {/* Map + drawer, or the analytics view */}
@@ -383,15 +438,6 @@ export function CommandCenter() {
 
       <Declarations open={decl} onOpenChange={setDecl} />
     </div>
-  );
-}
-
-function Status({ ok, warn, label }: { ok: boolean; warn?: boolean; label: string }) {
-  return (
-    <span className="flex items-center gap-1.5 text-zinc-400">
-      <span className={cn("size-1.5 rounded-full", ok ? "bg-emerald-400" : warn ? "bg-amber-500" : "bg-zinc-600")} />
-      {label}
-    </span>
   );
 }
 
