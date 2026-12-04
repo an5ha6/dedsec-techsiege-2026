@@ -7,7 +7,7 @@ Mangalore / Dakshina Kannada maintenance command center. Next.js App Router + Ty
 1. Build vertical slices cleanly. Verify every slice with `npm run build` and Playwright screenshots of `/` (1920x1080) and `/field` (390px wide).
 2. Never add AI co-author lines, assistant/model mentions, or watermarks in git commits, code comments, or UI.
 3. Keep all external APIs and map tiles resilient, with instant local deterministic fallbacks, so everything works offline on stage.
-4. Do NOT run `git push` or configure any GitHub remote.
+4. Remote is the private repo `an5ha6/dedsec-techsiege-2026` (`origin`). Run `git push` only when explicitly asked; never force-push or rewrite pushed history.
 
 ## Layout
 
