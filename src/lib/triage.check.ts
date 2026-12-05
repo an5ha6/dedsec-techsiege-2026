@@ -354,6 +354,12 @@ async function checkApiInputs() {
   const reset = await simulate(new Request("http://localhost/api/simulate", { method: "POST", body: JSON.stringify({ action: "RESET" }) }));
   assert.equal((await reset.json()).count, before, "reset removes only simulated alerts");
 
+  // SEED is the full demo reset: added reports and ledger entries go, seeds come back.
+  const seeded = (await (await simulate(new Request("http://localhost/api/simulate", { method: "POST", body: JSON.stringify({ action: "SEED" }) }))).json()) as { count: number; ledger: unknown[] };
+  assert.equal(seeded.count, seedReports(T0).length, "seed restores only seed reports");
+  assert.equal(all().length, seeded.count, "store holds the seeds");
+  assert.equal(ledger().length, seeded.ledger.length, "ledger back to seed history");
+
   console.log(
     `triage ok: top=${q[0].id} (${q[0].score}, ${q[0].sla.state}), lone citizen ${lone.score} vs verified ${confirmed.score}, ` +
       `lens ranks MNG-1016 ${JSON.stringify(r)}, 500 alerts in ${ms.toFixed(1)}ms -> ${cl.length} clusters`,

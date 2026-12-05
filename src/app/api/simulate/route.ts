@@ -1,16 +1,15 @@
-import { seedReports } from "@/lib/domain";
 import { generateAlerts } from "@/lib/triage";
-import { all, record, replaceReports } from "@/lib/store";
+import { all, ledger, record, replaceReports, resetDemo } from "@/lib/store";
 
 export async function POST(request: Request) {
   const body: unknown = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || !("action" in body) || typeof body.action !== "string")
     return Response.json({ error: "action must be SEED, STRESS_500, or RESET" }, { status: 400 });
   if (body.action === "SEED") {
-    const reports = seedReports(Date.now());
-    replaceReports(reports);
-    record({ at: Date.now(), actor: "SYSTEM", kind: "POLICY", action: "dataset re-seeded", justification: `${reports.length} seed reports restored` });
-    return Response.json({ action: body.action, count: reports.length, reports });
+    // Full demo reset: seed reports and ledger, no reporters, quotas or RTI filings.
+    resetDemo();
+    const reports = all();
+    return Response.json({ action: body.action, count: reports.length, reports, ledger: ledger() });
   }
   if (body.action === "STRESS_500") {
     const started = performance.now();

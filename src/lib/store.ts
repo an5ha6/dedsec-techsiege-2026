@@ -47,6 +47,13 @@ const g = globalThis as unknown as { __mngStore?: Store };
 const store: Store = (g.__mngStore ??= init());
 
 function init(): Store {
+  const s = fresh();
+  queueMicrotask(() => sweep());
+  setInterval(() => sweep(), SWEEP_MS).unref?.();
+  return s;
+}
+
+function fresh(): Store {
   // seed ages are relative to boot so SLA states look the same on every demo
   const seeds = seedReports(Date.now());
   const s: Store = {
@@ -61,8 +68,6 @@ function init(): Store {
   };
   s.ledger = seedLedger(seeds);
   s.ledgerSeq = s.ledger.length + 1;
-  queueMicrotask(() => sweep());
-  setInterval(() => sweep(), SWEEP_MS).unref?.();
   return s;
 }
 
@@ -127,6 +132,13 @@ export function fileRti(input: { deviceId: string; subject: string; localities?:
 }
 
 export function broadcastBatch(reports: Report[]) { emit({ type: "snapshot", reports, event: "SIMULATION_BATCH" }); }
+/** Back to a fresh demo: seed reports and their ledger history, no reporters, quotas or RTI filings. */
+export function resetDemo() {
+  const { listeners, rev } = store; // keep open live connections
+  Object.assign(store, fresh(), { listeners, rev });
+  emit({ type: "snapshot", reports: all(), ledger: ledger() });
+}
+
 export function replaceReports(reports: Report[]) {
   store.reports.clear();
   for (const report of reports) store.reports.set(report.id, report);

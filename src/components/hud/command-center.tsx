@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { Activity, BarChart3, Check, Copy, ExternalLink, FileText, Map as MapIcon, Radio, ScrollText, Siren, Smartphone, Terminal } from "lucide-react";
+import { Activity, BarChart3, Check, Copy, ExternalLink, FileText, Map as MapIcon, Radio, RotateCcw, ScrollText, Siren, Smartphone, Terminal } from "lucide-react";
 import { CATEGORY_LABEL, CLOSED, TOTAL_CREWS, locality, type Category, type LedgerEntry, type Report } from "@/lib/domain";
 import { applyPatch, buildQueue, cluster, DEFAULT_WEIGHTS, FACTOR_LABEL, generateAlerts, median, parseCommand, POLICIES, type Patch, type PolicyId, type Weights } from "@/lib/triage";
 import { clientEntry, mergeLedger, patchReport, useReports } from "@/lib/use-reports";
@@ -38,6 +38,7 @@ export function CommandCenter() {
   const [tiles, setTiles] = useState<Tiles>("loading");
   const [lan, setLan] = useState<string>("");
   const [pub, setPub] = useState<string | null>(null);
+  const [hosted, setHosted] = useState(false);
   const [copied, setCopied] = useState(false);
   const [view, setView] = useState<"map" | "intel" | "audit">("map");
   const [decl, setDecl] = useState(false);
@@ -53,9 +54,10 @@ export function CommandCenter() {
     const share = () =>
       fetch("/api/lan")
         .then((r) => r.json())
-        .then((d: { url: string; public: string | null }) => {
+        .then((d: { url: string; public: string | null; hosted?: boolean }) => {
           setLan(d.url);
           setPub(d.public);
+          setHosted(!!d.hosted);
         })
         .catch(() => setLan(`${location.origin}/field`));
     share();
@@ -193,6 +195,22 @@ export function CommandCenter() {
     log({ actor: "OPERATOR", kind: "EVIDENCE", action: "stress test: 500 alerts", justification: `Triaged + clustered in ${ms.toFixed(1)} ms` });
     say(`500 alerts triaged + clustered in ${ms.toFixed(2)} ms → ${cl.filter((c) => c.count >= 3).length} hotspots, ${q.filter((x) => x.band === "critical").length} critical.`);
     setFocus({ lat: 12.9, lng: 74.85, zoom: 12, nonce: Date.now() });
+  }
+
+  async function resetDemo() {
+    if (!confirm("Reset the demo? All new reports, status changes and ledger entries are cleared and the seed reports come back. Phones see it too.")) return;
+    try {
+      const res = await fetch("/api/simulate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "SEED" }) });
+      if (!res.ok) throw new Error(String(res.status));
+      const d = (await res.json()) as { reports: Report[]; ledger: LedgerEntry[] };
+      setReports(d.reports);
+      setLedger(d.ledger);
+      setSim(null);
+      setSelectedId(null);
+      say(`Demo reset: ${d.reports.length} seed reports restored.`);
+    } catch {
+      say("Reset failed: server not reachable.");
+    }
   }
 
   function run(e: React.FormEvent) {
@@ -351,7 +369,7 @@ export function CommandCenter() {
                       <ExternalLink className="size-3.5" /> Open
                     </a>
                   </div>
-                  {pub && <p className="mt-2 text-[11px] text-zinc-500">Opens the citizen portal only; the command center stays on this laptop.</p>}
+                  {pub && !hosted && <p className="mt-2 text-[11px] text-zinc-500">Opens the citizen portal only; the command center stays on this laptop.</p>}
                 </div>
               </>
             )}
@@ -367,6 +385,14 @@ export function CommandCenter() {
           >
             {sim && <span className="absolute inset-0 animate-ping border border-red-500/60" />}
             <Siren className="size-4" />
+          </button>
+          <button
+            onClick={() => void resetDemo()}
+            aria-label="Reset demo data"
+            title="Reset demo: back to the seed reports"
+            className="grid size-8 place-items-center border border-white/10 text-zinc-400 transition-colors duration-200 hover:border-amber-500/50 hover:text-amber-300"
+          >
+            <RotateCcw className="size-4" />
           </button>
           <button
             onClick={() => setDecl(true)}
