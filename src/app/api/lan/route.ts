@@ -4,6 +4,9 @@ import { connection } from "next/server";
 /** LAN address so phones on the same Wi-Fi (or on this laptop's hotspot) can open /field. */
 export async function GET(request: Request) {
   await connection();
+  // Hosted on Railway: the public domain is the link for phones on any network.
+  const domain = process.env.RAILWAY_PUBLIC_DOMAIN;
+  if (domain) return Response.json({ url: `https://${domain}/field`, public: `https://${domain}` });
   const port = new URL(request.url).port || "3000";
   // Skip virtual adapters (WSL, Hyper-V, Docker, VPN, Bluetooth) so the URL points at a network phones can join.
   const ifaces = Object.entries(networkInterfaces())

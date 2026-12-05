@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 // cloudflared forwards the public hostname and Cloudflare adds cf-ray, so either marks a tunnel request.
-const viaTunnel = (r: NextRequest) => r.headers.has("cf-ray") || /\.trycloudflare\.com$/i.test(r.headers.get("host") ?? "");
+// A hosted deployment (Railway) is the full app for judges, so only the laptop tunnel is citizen-only.
+const hosted = !!process.env.RAILWAY_PUBLIC_DOMAIN;
+const viaTunnel = (r: NextRequest) => /\.trycloudflare\.com$/i.test(r.headers.get("host") ?? "") || (!hosted && r.headers.has("cf-ray"));
 
 const CONTROL_APIS = ["/api/simulate", "/api/commander"];
 
