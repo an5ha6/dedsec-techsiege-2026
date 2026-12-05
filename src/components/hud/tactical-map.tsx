@@ -112,7 +112,11 @@ export function TacticalMap({ items, clusters, selectedId, onSelect, focus, ping
 
       // Far zoom: show only localities with open cases so badges do not crowd the basemap labels.
       const zoomClass = () => el.current?.classList.toggle("z-far", map!.getZoom() <= 12);
-      map.on("zoomend", zoomClass);
+      map.on("zoomend", () => {
+        zoomClass();
+        declutter(el.current);
+      });
+      map.on("resize", () => declutter(el.current));
       zoomClass();
 
       ctx.current = {
@@ -157,6 +161,8 @@ export function TacticalMap({ items, clusters, selectedId, onSelect, focus, ping
         icon: c.L.divIcon({ className: "", html: `<div class="${cls}">${l.name}${o ? `<b>${o.n}</b>` : ""}</div>`, iconSize: [0, 0], iconAnchor: [-8, 22] }),
       }).addTo(c.labels);
     }
+    const raf = requestAnimationFrame(() => declutter(el.current));
+    return () => cancelAnimationFrame(raf);
   }, [items, ready]);
 
   // Crew routes: draw new ones instantly with the local path, upgrade to the road route when it arrives.
@@ -278,4 +284,23 @@ export function TacticalMap({ items, clusters, selectedId, onSelect, focus, ping
   }, [pingId, ready]);
 
   return <div ref={el} className="hud-grid absolute inset-0" />;
+}
+
+/**
+ * Hide map labels that would overlap a more important one: critical localities first, then by open
+ * cases, then depots (which keep their diamond and drop the name), then quiet localities.
+ */
+function declutter(root: HTMLElement | null) {
+  if (!root) return;
+  const nodes = [...root.querySelectorAll<HTMLElement>(".loc-badge, .depot-pin")];
+  nodes.forEach((n) => n.classList.remove("clash"));
+  const rank = (n: HTMLElement) => (n.classList.contains("hot") ? 0 : n.classList.contains("depot-pin") ? 2 : n.classList.contains("quiet") ? 3 : 1);
+  const count = (n: HTMLElement) => Number(n.querySelector("b")?.textContent ?? 0);
+  const placed: DOMRect[] = [];
+  for (const n of nodes.sort((a, b) => rank(a) - rank(b) || count(b) - count(a))) {
+    const r = n.getBoundingClientRect();
+    if (!r.width) continue;
+    if (placed.some((p) => r.left < p.right + 3 && r.right > p.left - 3 && r.top < p.bottom + 2 && r.bottom > p.top - 2)) n.classList.add("clash");
+    else placed.push(r);
+  }
 }

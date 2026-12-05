@@ -59,17 +59,21 @@ export function MonsoonWatch({
         <div className="text-[10px] text-zinc-500">
           {rainLabel(rain)} · peak {(forecast?.peak ?? 0).toFixed(1)} mm/h
         </div>
-        {/* 48 hourly bars: now → +48 h */}
-        <div className="mt-1.5 flex h-7 items-end gap-px" aria-label="Hourly rainfall, next 48 hours">
-          {(forecast?.hourly.length ? forecast.hourly : Array<number>(48).fill(0)).map((v, i) => (
-            <span key={i} className={cn("flex-1 rounded-t-[1px] transition-[height] duration-500 ease-out", v > 0 ? "bg-sky-400/80" : "bg-white/10")} style={{ height: `${Math.max(6, (v / max) * 100)}%` }} />
-          ))}
-        </div>
-        <div className="mt-0.5 flex justify-between text-[8px] text-zinc-600">
-          <span>NOW</span>
-          <span>+24 H</span>
-          <span>+48 H</span>
-        </div>
+        {/* 48 hourly bars: now → +48 h (skipped when the forecast is completely dry) */}
+        {rain > 0 && (
+          <>
+            <div className="mt-1.5 flex h-7 items-end gap-px" aria-label="Hourly rainfall, next 48 hours">
+              {forecast!.hourly.map((v, i) => (
+                <span key={i} className={cn("flex-1 rounded-t-[1px] transition-[height] duration-500 ease-out", v > 0 ? "bg-sky-400/80" : "bg-white/10")} style={{ height: `${Math.max(6, (v / max) * 100)}%` }} />
+              ))}
+            </div>
+            <div className="mt-0.5 flex justify-between text-[8px] text-zinc-600">
+              <span>NOW</span>
+              <span>+24 H</span>
+              <span>+48 H</span>
+            </div>
+          </>
+        )}
 
         <div className="mt-2 border-t border-white/10 pt-1.5 text-[10px]">
           {wet ? (
@@ -86,7 +90,7 @@ export function MonsoonWatch({
               </div>
             </>
           ) : (
-            <div className="text-zinc-500">Below {RAIN_THRESHOLD_MM} mm: no flood boost on drains</div>
+            <div className="text-zinc-500">{rain > 0 ? `Below ${RAIN_THRESHOLD_MM} mm` : "No rain forecast"}: no flood boost on drains</div>
           )}
         </div>
         <button

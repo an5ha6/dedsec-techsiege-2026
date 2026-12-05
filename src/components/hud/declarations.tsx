@@ -35,7 +35,7 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
       ["Citizen RTI requests", "Filed live from /citizen: question plus optional ward and asset type, no name or fee. Device ID is used only for the 3-per-day quota and never stored in the ledger"],
       ["RTI queue (illustrative)", "The four sample RTI requests are placeholders, not real applications. Fulfilment exports real, anonymized live records (CSV + JSON) and records the action in the ledger"],
       ["Risk API subscribers (illustrative)", "Subscriber segments, org counts and call volumes are business-model placeholders, not contracts. The live feed counts and zero-PII schema are real"],
-      ["Public link", "Optional Cloudflare quick tunnel (npm run share); the header reads the current link from cloudflared on this laptop"],
+      ["Public link", "Optional Cloudflare quick tunnel (npm run share) for citizens only: it opens /citizen, and the command center, crew view and operator APIs are blocked on it (src/proxy.ts)"],
     ],
   },
   {

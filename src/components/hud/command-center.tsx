@@ -351,7 +351,7 @@ export function CommandCenter() {
                       <ExternalLink className="size-3.5" /> Open
                     </a>
                   </div>
-                  {pub && <p className="mt-2 text-[11px] text-zinc-500">Anyone with this link can submit reports. Share with the team only.</p>}
+                  {pub && <p className="mt-2 text-[11px] text-zinc-500">Opens the citizen portal only; the command center stays on this laptop.</p>}
                 </div>
               </>
             )}
