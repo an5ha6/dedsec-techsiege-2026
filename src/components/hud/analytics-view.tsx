@@ -82,7 +82,7 @@ export function AnalyticsView({
   const wards = useMemo(() => hazardByWard(queue, 99), [queue]);
 
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-4 px-5 py-4 font-sans [@media(max-height:820px)]:gap-2.5 [@media(max-height:820px)]:py-2.5">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4 font-sans [@media(max-height:820px)]:gap-2.5 [@media(max-height:820px)]:py-2.5">
       {/* Title + exports */}
       <div className="flex shrink-0 items-center gap-4">
         <span className="h-11 w-1 rounded-full bg-amber-500" />
@@ -120,7 +120,7 @@ export function AnalyticsView({
       <Insights kpis={kpis} sla={sla} integrity={integrity} wards={wards} open={open} onPick={setInspect} />
 
       {/* Row 1 */}
-      <div className="grid min-h-0 flex-1 grid-cols-[2fr_3fr] gap-4">
+      <div className="grid min-h-[190px] flex-1 grid-cols-[2fr_3fr] gap-4">
         <Card title="Priority Distribution" subtitle="Open infrastructure cases by priority band">
           <PriorityDonut
             open={open}
@@ -155,7 +155,8 @@ export function AnalyticsView({
       </div>
 
       {/* Row 2 */}
-      <div className="grid min-h-0 flex-1 grid-cols-[1fr_1fr] gap-4">
+      {/* The escalation ladder needs a little more height than the charts above it. */}
+      <div className="grid min-h-[236px] flex-[1.2] grid-cols-[1fr_1fr] gap-4">
         <Card
           title="Resolution Performance"
           subtitle="Last 7 days · illustrative baseline + live today"
@@ -184,7 +185,8 @@ export function AnalyticsView({
         <Card
           title="72-Hour Rule · Auto-Escalation"
           icon={Timer}
-          subtitle="Severe cases (severity 4+, high cascade or poor condition) not fixed in 72 h are forwarded up the chain automatically"
+          subtitle="Severe cases not fixed in 72 h are forwarded up the chain automatically"
+          keepSubtitle
           right={<span className="rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-0.5 text-xs text-red-300">auto · checked every 30 s</span>}
         >
           <EscalationLadder queue={queue} onPick={setInspect} onOpen={onOpen} />
@@ -213,9 +215,9 @@ export function Kpi({ icon: Icon, iconTone, label, value, sub, tone }: { icon: L
     <div className="flex items-center gap-4 rounded-xl border border-white/10 bg-white/[0.03] px-5 py-3.5 [@media(max-height:820px)]:py-2">
       <Icon className={cn("size-7 shrink-0 stroke-[1.5]", iconTone ?? "text-zinc-300")} />
       <div className="min-w-0">
-        <div className="text-sm text-zinc-400">{label}</div>
+        <div className="truncate text-sm text-zinc-400" title={label}>{label}</div>
         <div className="flex items-baseline gap-2">
-          <span className={cn("text-2xl font-semibold text-zinc-50 tabular-nums", EASE, tone)}>{value}</span>
+          <span className={cn("text-2xl font-semibold whitespace-nowrap text-zinc-50 tabular-nums", EASE, tone)}>{value}</span>
           {sub && <span className="truncate text-xs text-zinc-500 tabular-nums">{sub}</span>}
         </div>
       </div>
@@ -223,7 +225,22 @@ export function Kpi({ icon: Icon, iconTone, label, value, sub, tone }: { icon: L
   );
 }
 
-export function Card({ title, subtitle, icon: Icon, right, children }: { title: string; subtitle?: string; icon?: LucideIcon; right?: React.ReactNode; children: React.ReactNode }) {
+export function Card({
+  title,
+  subtitle,
+  keepSubtitle,
+  icon: Icon,
+  right,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  /** Keep the subtitle on short windows (it explains a rule, not just the chart). */
+  keepSubtitle?: boolean;
+  icon?: LucideIcon;
+  right?: React.ReactNode;
+  children: React.ReactNode;
+}) {
   return (
     <section className="flex min-h-0 min-w-0 flex-col rounded-xl border border-white/10 bg-white/[0.025] px-6 py-5 [@media(max-height:820px)]:px-5 [@media(max-height:820px)]:py-3">
       <header className="flex shrink-0 flex-wrap items-start gap-x-4 gap-y-2">
@@ -232,7 +249,7 @@ export function Card({ title, subtitle, icon: Icon, right, children }: { title: 
             {Icon && <Icon className="size-5 text-zinc-300" />}
             {title}
           </h2>
-          {subtitle && <p className="mt-0.5 text-sm text-zinc-400 [@media(max-height:820px)]:hidden">{subtitle}</p>}
+          {subtitle && <p className={cn("mt-0.5 text-sm text-zinc-400", !keepSubtitle && "[@media(max-height:1000px)]:hidden")}>{subtitle}</p>}
         </div>
         {right && <div className="ml-auto shrink-0">{right}</div>}
       </header>
@@ -299,7 +316,7 @@ function PriorityDonut({ open, onPick }: { open: Triaged[]; onPick: (b: Band, la
             key={p.id}
             disabled={!p.n}
             onClick={() => onPick(p.id, p.label)}
-            className="group flex w-full items-center gap-3 rounded-md px-2 py-3 text-left text-[15px] [@media(max-height:820px)]:py-1.5 transition-colors duration-200 enabled:hover:bg-white/[0.04]"
+            className="group flex w-full items-center gap-3 rounded-md px-2 py-3 text-left text-[15px] [@media(max-height:1000px)]:py-2 [@media(max-height:820px)]:py-1.5 transition-colors duration-200 enabled:hover:bg-white/[0.04]"
           >
             <span className="size-3.5 rounded-sm" style={{ background: p.color }} />
             <span className="flex-1 text-zinc-200">{p.label}</span>
@@ -524,7 +541,7 @@ function Insights({
       ? {
           icon: AlertTriangle,
           tone: "text-red-400 bg-red-500/10",
-          title: `${kpis.breached} critical case${kpis.breached === 1 ? "" : "s"} breached the 72 h SLA`,
+          title: `${kpis.breached} breached the 72 h SLA`,
           context: `${slaCorr.length ? `Corridors: ${slaCorr.join(", ")} · ` : ""}${cost(breached)} at stake · worst ${worst} h overdue · ${escalated} escalated`,
           action: s0 ? `Dispatch ${depotShort(s0)} crew to ${s0.id} (ETA ${s0.etaMin} min) · notify ${s0.authority}` : "Review escalation queue",
           items: slaItems,
@@ -549,7 +566,7 @@ function Insights({
       ? {
           icon: Layers,
           tone: "text-sky-400 bg-sky-500/10",
-          title: `${top.locality} (W${top.ward}) highest risk`,
+          title: `Top risk: ${top.locality} W${top.ward}`,
           context: `${top.corridor ? "Flood / accident corridor · " : ""}score ${top.meanScore} · ${top.total} open (${topCats}) · ${cost(wardItems)} backlog`,
           action: w0 ? `Prioritise ${w0.id} from ${depotShort(w0)} depot · ETA ${w0.etaMin} min` : "Monitor",
           items: wardItems,
@@ -558,14 +575,14 @@ function Insights({
     {
       icon: Clock,
       tone: "text-amber-400 bg-amber-500/10",
-      title: `Median response: ${kpis.p50} min`,
+      title: `Median response ${kpis.p50} min`,
       context: `${kpis.p50 <= RESPONSE_TARGET_MIN ? `Within ${RESPONSE_TARGET_MIN} min target` : `Above ${RESPONSE_TARGET_MIN} min target`} · ${free} crews free · ${waiting.length} awaiting dispatch${slow ? ` · slowest ${slow.locality} ${slow.etaMin} min` : ""}`,
       action: slow ? `Pre-stage a crew at ${slow.depot.name} for ${slow.locality}` : "Crews balanced",
       items: waiting,
     },
   ];
   return (
-    <div className="grid shrink-0 grid-cols-4 gap-4">
+    <div className="grid shrink-0 grid-cols-4 gap-4 [@media(max-height:800px)]:hidden">
       {items.map((it) => (
         <button
           key={it.title}
@@ -596,8 +613,8 @@ function EscalationLadder({ queue, onPick, onOpen }: { queue: Triaged[]; onPick:
   const rungs = escalationLadder(queue);
   const next = nextForwards(queue, 3);
   return (
-    <div className="flex h-full flex-col gap-3">
-      <div className="grid shrink-0 grid-cols-[1fr_auto_1fr_auto_1fr] items-stretch gap-2">
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch gap-2">
         {LADDER.map((r, i) => {
           const items = rungs[i];
           const risk = items.filter((t) => t.sla.state === "at-risk").length;
@@ -608,12 +625,14 @@ function EscalationLadder({ queue, onPick, onOpen }: { queue: Triaged[]; onPick:
               <button
                 onClick={() => onPick({ title: `${r.authority} · ${items.length} case${items.length === 1 ? "" : "s"} on the 72 h clock`, subtitle: `Holds cases ${r.window} after the report · ${sub}`, items })}
                 title={`Open the cases held by the ${r.authority}`}
-                className={cn("min-w-0 rounded-lg border bg-white/[0.02] px-3 py-2 text-left transition-colors duration-200 hover:bg-white/[0.05]", RUNG_EDGE[i])}
+                className={cn("min-w-0 rounded-lg border bg-white/[0.02] px-3 py-1.5 text-left transition-colors duration-200 hover:bg-white/[0.05]", RUNG_EDGE[i])}
               >
-                <div className="text-xs text-zinc-500 tabular-nums">{r.window}</div>
-                <div className="truncate text-sm font-medium text-zinc-200">{r.authority}</div>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="truncate text-sm font-medium text-zinc-200">{r.authority}</span>
+                  <span className="shrink-0 text-xs text-zinc-500 tabular-nums">{r.window}</span>
+                </div>
                 <div className="flex items-baseline gap-2">
-                  <span className={cn("text-[28px] leading-tight font-semibold tabular-nums", EASE, items.length ? RUNG_TONE[i] : "text-zinc-600")}>{items.length}</span>
+                  <span className={cn("text-2xl leading-tight font-semibold tabular-nums", EASE, items.length ? RUNG_TONE[i] : "text-zinc-600")}>{items.length}</span>
                   <span className="truncate text-xs text-zinc-500 tabular-nums">{sub}</span>
                 </div>
               </button>
@@ -622,21 +641,21 @@ function EscalationLadder({ queue, onPick, onOpen }: { queue: Triaged[]; onPick:
         })}
       </div>
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="mb-1 text-xs tracking-[0.15em] text-zinc-500">NEXT AUTO-FORWARD</div>
+        <div className="mb-0.5 shrink-0 text-xs tracking-[0.15em] text-zinc-500">NEXT AUTO-FORWARD</div>
         {next.length ? (
-          <div className="min-h-0 flex-1 divide-y divide-white/10 overflow-hidden">
+          <div className="min-h-0 flex-1 divide-y divide-white/10 overflow-y-auto">
             {next.map((f) => (
               <button
                 key={f.item.id}
                 onClick={() => onOpen(f.item.id)}
                 title="Open the Decision Packet on the map"
-                className="group flex w-full items-center gap-3 px-1 py-2 text-left text-sm transition-colors duration-200 hover:bg-white/[0.04]"
+                className="group flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm transition-colors duration-200 hover:bg-white/[0.04]"
               >
                 <span className="w-[74px] shrink-0 font-mono text-xs text-zinc-400">{f.item.id}</span>
                 <span className="min-w-0 flex-1 truncate text-zinc-200">
                   {f.item.title} <span className="text-zinc-500">· {f.item.locality}</span>
                 </span>
-                <span className="shrink-0 text-xs text-zinc-400">to {f.to}</span>
+                <span className="shrink-0 text-xs text-zinc-400">→ {f.to.replace("Executive Engineer", "Exec. Engineer").replace(", MCC", "")}</span>
                 <span className={cn("w-[62px] shrink-0 text-right font-mono text-xs tabular-nums", f.inMs < 24 * H ? "text-red-400" : "text-amber-400")}>{formatIn(f.inMs)}</span>
                 <ArrowRight className="size-4 shrink-0 text-zinc-600 transition-colors duration-200 group-hover:text-zinc-200" />
               </button>
