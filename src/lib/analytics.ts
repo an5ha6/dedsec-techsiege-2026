@@ -75,6 +75,48 @@ export function slaBreakdown(queue: Triaged[]): { rows: SlaRow[]; met: number; m
   return { rows, met, missed, noSla };
 }
 
+// ---- 2b. The 72 h rule: who holds each critical case, and which case is forwarded next ----
+const HOUR = 3_600_000;
+/** Escalation windows per rung: Ward Engineer until 72 h, Executive Engineer for the next 24 h, then the Commissioner. */
+export const LADDER = [
+  { authority: AUTHORITIES[0], window: "0–72 h" },
+  { authority: AUTHORITIES[1], window: "72–96 h" },
+  { authority: AUTHORITIES[2], window: "96 h +" },
+];
+
+const slaOpen = (t: Triaged) => open(t) && t.sla.applies && t.sla.state !== "met" && t.sla.state !== "missed";
+
+/** Open critical-class cases grouped by the authority that currently holds them. */
+export function escalationLadder(queue: Triaged[]): Triaged[][] {
+  const rungs: Triaged[][] = LADDER.map(() => []);
+  for (const t of queue.filter(slaOpen)) rungs[Math.min(t.escalationLevel ?? 0, rungs.length - 1)].push(t);
+  return rungs;
+}
+
+export interface Forward {
+  item: Triaged;
+  /** Time until the 72 h clock forwards the case one rung up (ms, may be negative while the sweep catches up). */
+  inMs: number;
+  to: string;
+}
+
+/** Cases the SLA clock will forward next, soonest first. */
+export function nextForwards(queue: Triaged[], limit = 3): Forward[] {
+  const out: Forward[] = [];
+  for (const t of queue.filter(slaOpen)) {
+    const level = t.escalationLevel ?? 0;
+    if (t.sla.state !== "breached" && level < 1) out.push({ item: t, inMs: t.sla.remainingMs, to: AUTHORITIES[1] });
+    else if (level < 2) out.push({ item: t, inMs: t.sla.remainingMs + 24 * HOUR, to: AUTHORITIES[2] });
+  }
+  return out.sort((a, b) => a.inMs - b.inMs).slice(0, limit);
+}
+
+export function formatIn(ms: number): string {
+  if (ms <= 0) return "now";
+  const h = ms / HOUR;
+  return h >= 24 ? `${Math.floor(h / 24)}d ${Math.floor(h % 24)}h` : `${Math.floor(h)}h ${String(Math.floor((h % 1) * 60)).padStart(2, "0")}m`;
+}
+
 // ---- 3. Policy lens budget & risk trade-off ----
 export interface LensPlan {
   id: PolicyId;
@@ -92,9 +134,9 @@ export interface LensPlan {
   fundedItems: Triaged[];
 }
 
-export function lensComparison(reports: Report[], now: number, budgetInr: number): LensPlan[] {
+export function lensComparison(reports: Report[], now: number, budgetInr: number, rain48 = 0): LensPlan[] {
   return POLICIES.map((p) => {
-    const q = buildQueue(reports, { weights: p.weights, equity: p.equity, now }).filter(open);
+    const q = buildQueue(reports, { weights: p.weights, equity: p.equity, now, rain48 }).filter(open);
     const plan = planBudgetAllocation(q, budgetInr);
     const funded = new Set(plan.fundedIds);
     const risk = (xs: Triaged[]) => xs.reduce((s, t) => s + t.cascade, 0);

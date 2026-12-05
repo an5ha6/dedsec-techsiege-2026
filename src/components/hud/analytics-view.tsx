@@ -1,10 +1,10 @@
 "use client";
-import { useCallback, useMemo, useState } from "react";
+import { Fragment, useCallback, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
-  BarChart3,
   CheckCircle2,
+  ChevronRight,
   ClipboardList,
   Clock,
   Download,
@@ -12,11 +12,12 @@ import {
   IndianRupee,
   Layers,
   ShieldCheck,
+  Timer,
   Users,
   type LucideIcon,
 } from "lucide-react";
 import { CATEGORIES, CATEGORY_LABEL, CLOSED, TOTAL_CREWS, type Report } from "@/lib/domain";
-import { anonymizedRiskFeed, auditLogCsv, CORRIDORS, evidenceIntegrity, hazardByWard, lensComparison, resolutionTrend, slaBreakdown } from "@/lib/analytics";
+import { anonymizedRiskFeed, auditLogCsv, CORRIDORS, escalationLadder, evidenceIntegrity, formatIn, hazardByWard, LADDER, lensComparison, nextForwards, resolutionTrend, slaBreakdown } from "@/lib/analytics";
 import { InspectorDrawer, photoOf, type Inspection } from "./inspector";
 import { inr, type Band, type Triaged } from "@/lib/triage";
 import { cn } from "@/lib/utils";
@@ -56,6 +57,7 @@ export function AnalyticsView({
   reports,
   now,
   simulated,
+  rain48,
   kpis,
   onOpen,
 }: {
@@ -63,6 +65,8 @@ export function AnalyticsView({
   reports: Report[];
   now: number;
   simulated: boolean;
+  /** Forecast rainfall the live queue was scored with, so lens plans match it. */
+  rain48: number;
   kpis: Kpis;
   /** Jump to a case's Decision Packet on the tactical map. */
   onOpen: (id: string) => void;
@@ -71,14 +75,14 @@ export function AnalyticsView({
   const [inspect, setInspect] = useState<Inspection | null>(null);
   const close = useCallback(() => setInspect(null), []);
   const open = useMemo(() => queue.filter((t) => !CLOSED.includes(t.status) && t.status !== "rejected"), [queue]);
-  const lenses = useMemo(() => lensComparison(reports, now, budget), [reports, now, budget]);
+  const lenses = useMemo(() => lensComparison(reports, now, budget, rain48), [reports, now, budget, rain48]);
   const trend = useMemo(() => resolutionTrend(queue, now), [queue, now]);
   const integrity = useMemo(() => evidenceIntegrity(reports), [reports]);
   const sla = useMemo(() => slaBreakdown(queue), [queue]);
   const wards = useMemo(() => hazardByWard(queue, 99), [queue]);
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col gap-4 px-5 py-4 font-sans">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-4 px-5 py-4 font-sans [@media(max-height:820px)]:gap-2.5 [@media(max-height:820px)]:py-2.5">
       {/* Title + exports */}
       <div className="flex shrink-0 items-center gap-4">
         <span className="h-11 w-1 rounded-full bg-amber-500" />
@@ -101,7 +105,7 @@ export function AnalyticsView({
         <Kpi
           icon={AlertTriangle}
           iconTone="text-amber-400"
-          label="SLA Breached"
+          label="72 h SLA Breached"
           value={kpis.breached}
           tone={kpis.breached ? "text-red-400" : undefined}
           sub={`(${Math.round((kpis.breached / Math.max(1, kpis.active)) * 100)}%) · ${kpis.atRisk} at risk`}
@@ -111,6 +115,9 @@ export function AnalyticsView({
         <Kpi icon={Users} label="Crews Deployed" value={`${kpis.crews} / ${TOTAL_CREWS}`} />
         <Kpi icon={IndianRupee} label="Repair Backlog" value={lakh(kpis.backlogInr)} />
       </div>
+
+      {/* Key insights: one-line chips; detail opens in the inspector */}
+      <Insights kpis={kpis} sla={sla} integrity={integrity} wards={wards} open={open} onPick={setInspect} />
 
       {/* Row 1 */}
       <div className="grid min-h-0 flex-1 grid-cols-[2fr_3fr] gap-4">
@@ -151,7 +158,7 @@ export function AnalyticsView({
       <div className="grid min-h-0 flex-1 grid-cols-[1fr_1fr] gap-4">
         <Card
           title="Resolution Performance"
-          subtitle="Issue resolution trend and SLA compliance (last 7 days · illustrative baseline + live today)"
+          subtitle="Last 7 days · illustrative baseline + live today"
           right={
             <Legend
               items={[
@@ -174,8 +181,13 @@ export function AnalyticsView({
             }
           />
         </Card>
-        <Card title="Key Insights" icon={BarChart3}>
-          <Insights kpis={kpis} sla={sla} integrity={integrity} wards={wards} open={open} onPick={setInspect} />
+        <Card
+          title="72-Hour Rule · Auto-Escalation"
+          icon={Timer}
+          subtitle="Severe cases (severity 4+, high cascade or poor condition) not fixed in 72 h are forwarded up the chain automatically"
+          right={<span className="rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-0.5 text-xs text-red-300">auto · checked every 30 s</span>}
+        >
+          <EscalationLadder queue={queue} onPick={setInspect} onOpen={onOpen} />
         </Card>
       </div>
 
@@ -198,7 +210,7 @@ export function ExportButton({ icon: Icon, label, title, onClick }: { icon: Luci
 
 export function Kpi({ icon: Icon, iconTone, label, value, sub, tone }: { icon: LucideIcon; iconTone?: string; label: string; value: React.ReactNode; sub?: string; tone?: string }) {
   return (
-    <div className="flex items-center gap-4 rounded-xl border border-white/10 bg-white/[0.03] px-5 py-3.5">
+    <div className="flex items-center gap-4 rounded-xl border border-white/10 bg-white/[0.03] px-5 py-3.5 [@media(max-height:820px)]:py-2">
       <Icon className={cn("size-7 shrink-0 stroke-[1.5]", iconTone ?? "text-zinc-300")} />
       <div className="min-w-0">
         <div className="text-sm text-zinc-400">{label}</div>
@@ -213,18 +225,18 @@ export function Kpi({ icon: Icon, iconTone, label, value, sub, tone }: { icon: L
 
 export function Card({ title, subtitle, icon: Icon, right, children }: { title: string; subtitle?: string; icon?: LucideIcon; right?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <section className="flex min-h-0 flex-col rounded-xl border border-white/10 bg-white/[0.025] px-6 py-5">
-      <header className="flex shrink-0 items-start gap-4">
-        <div className="min-w-0">
-          <h2 className="flex items-center gap-2.5 text-lg font-semibold text-zinc-50">
+    <section className="flex min-h-0 min-w-0 flex-col rounded-xl border border-white/10 bg-white/[0.025] px-6 py-5 [@media(max-height:820px)]:px-5 [@media(max-height:820px)]:py-3">
+      <header className="flex shrink-0 flex-wrap items-start gap-x-4 gap-y-2">
+        <div className="min-w-[16rem] flex-1 basis-0">
+          <h2 className="flex items-center gap-2.5 text-lg font-semibold whitespace-nowrap text-zinc-50">
             {Icon && <Icon className="size-5 text-zinc-300" />}
             {title}
           </h2>
-          {subtitle && <p className="mt-0.5 text-sm text-zinc-400">{subtitle}</p>}
+          {subtitle && <p className="mt-0.5 text-sm text-zinc-400 [@media(max-height:820px)]:hidden">{subtitle}</p>}
         </div>
         {right && <div className="ml-auto shrink-0">{right}</div>}
       </header>
-      <div className="mt-4 min-h-0 flex-1">{children}</div>
+      <div className="mt-4 min-h-0 flex-1 [@media(max-height:820px)]:mt-2">{children}</div>
     </section>
   );
 }
@@ -251,7 +263,7 @@ function PriorityDonut({ open, onPick }: { open: Triaged[]; onPick: (b: Band, la
   const offsets = parts.map((_, i) => parts.slice(0, i).reduce((s, p) => s + (p.n / total) * C, 0));
   return (
     <div className="grid h-full grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] items-center gap-8">
-      <svg viewBox="0 0 160 160" className="mx-auto max-h-full w-full max-w-[250px]" role="img" aria-label={`${open.length} open cases by priority`}>
+      <svg viewBox="0 0 160 160" className="mx-auto h-full max-h-[250px] w-auto max-w-full" role="img" aria-label={`${open.length} open cases by priority`}>
         <circle cx="80" cy="80" r={R} fill="none" stroke="rgb(255 255 255 / 6%)" strokeWidth="20" />
         {parts.map((p, i) => {
           const len = (p.n / total) * C;
@@ -287,7 +299,7 @@ function PriorityDonut({ open, onPick }: { open: Triaged[]; onPick: (b: Band, la
             key={p.id}
             disabled={!p.n}
             onClick={() => onPick(p.id, p.label)}
-            className="group flex w-full items-center gap-3 rounded-md px-2 py-3 text-left text-[15px] transition-colors duration-200 enabled:hover:bg-white/[0.04]"
+            className="group flex w-full items-center gap-3 rounded-md px-2 py-3 text-left text-[15px] [@media(max-height:820px)]:py-1.5 transition-colors duration-200 enabled:hover:bg-white/[0.04]"
           >
             <span className="size-3.5 rounded-sm" style={{ background: p.color }} />
             <span className="flex-1 text-zinc-200">{p.label}</span>
@@ -312,25 +324,26 @@ function LensBars({ lenses, budget, onPick }: { lenses: Lens[]; budget: number; 
     { label: "Cascade Risk Covered", pct: (l) => l.riskCoveredPct, value: (l) => `${l.riskCoveredPct}%`, items: (l) => [...l.fundedItems].sort((a, b) => b.cascade - a.cascade), sub: "Funded cases by cascading-risk index" },
   ];
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <div className="relative min-h-0 flex-1">
         {/* gridlines over the bar column only */}
-        <div className="pointer-events-none absolute inset-y-0 right-[100px] left-[186px] border-l border-white/20">
+        <div className="pointer-events-none absolute inset-y-0 right-[156px] left-[156px] border-l border-white/20">
           {[20, 40, 60, 80, 100].map((t) => (
             <span key={t} className="absolute inset-y-0 border-l border-white/[0.06]" style={{ left: `${t}%` }} />
           ))}
         </div>
-        <div className="flex h-full flex-col justify-around">
+        {/* Rows share the height; bars shrink rather than overflow on short screens. */}
+        <div className="flex h-full min-h-0 flex-col">
           {metrics.map((m) => (
-            <div key={m.label} className="grid grid-cols-[170px_1fr_84px] items-center gap-x-4">
-              <span className="text-right text-[15px] text-zinc-200">{m.label}</span>
-              <div className="flex flex-col gap-1">
+            <div key={m.label} className="grid min-h-0 flex-1 grid-cols-[140px_1fr_140px] items-center gap-x-4">
+              <span className="truncate text-right text-sm text-zinc-200">{m.label}</span>
+              <div className="flex h-full max-h-10 min-h-0 flex-col justify-center gap-[3px] py-1">
                 {lenses.map((l) => (
                   <button
                     key={l.id}
                     title={`${l.label} · ${m.label}: ${m.value(l)} · click to inspect`}
                     onClick={() => onPick(`${l.label} · ${m.label}`, `${m.sub} · ${m.value(l)}`, m.items(l))}
-                    className="group block h-2.5 w-full cursor-pointer"
+                    className="group block max-h-2.5 min-h-[3px] w-full flex-1 cursor-pointer"
                   >
                     <div
                       className={cn("h-full rounded-r-sm group-hover:brightness-125 group-hover:saturate-150", EASE)}
@@ -339,16 +352,18 @@ function LensBars({ lenses, budget, onPick }: { lenses: Lens[]; budget: number; 
                   </button>
                 ))}
               </div>
-              <div className="flex flex-col text-right text-xs leading-[14px] text-zinc-300 tabular-nums">
+              <div className="flex justify-end gap-2 text-xs whitespace-nowrap tabular-nums">
                 {lenses.map((l) => (
-                  <span key={l.id}>{m.value(l)}</span>
+                  <span key={l.id} style={{ color: LENS_COLOR[l.id] }}>
+                    {m.value(l).replace(" L", "")}
+                  </span>
                 ))}
               </div>
             </div>
           ))}
         </div>
       </div>
-      <div className="grid grid-cols-[170px_1fr_84px] gap-x-4 pt-2 text-sm text-zinc-400 tabular-nums">
+      <div className="grid shrink-0 grid-cols-[140px_1fr_140px] gap-x-4 pt-1.5 text-sm text-zinc-400 tabular-nums">
         <span />
         <div className="relative h-4">
           {[0, 20, 40, 60, 80, 100].map((t) => (
@@ -550,25 +565,87 @@ function Insights({
     },
   ];
   return (
-    <div className="flex h-full flex-col gap-2.5">
+    <div className="grid shrink-0 grid-cols-4 gap-4">
       {items.map((it) => (
         <button
           key={it.title}
           onClick={() => onPick({ title: it.title, subtitle: it.context, items: it.items, context: [`→ Recommended: ${it.action}`], evidence: true })}
           title="Open cases, evidence and recommended action"
-          className="group flex min-h-0 flex-1 items-center gap-3 overflow-hidden rounded-lg border border-white/10 bg-white/[0.02] px-4 text-left transition-colors duration-200 hover:border-white/20 hover:bg-white/[0.05]"
+          className="group flex h-11 min-w-0 items-center gap-3 overflow-hidden rounded-lg border border-white/10 bg-white/[0.02] px-3 text-left transition-colors duration-200 hover:border-white/20 hover:bg-white/[0.05] [@media(max-height:820px)]:h-9"
         >
           {/* Details (context, action, evidence) open in the inspector on click, so cards never overflow. */}
-          <span className={cn("grid size-8 shrink-0 place-items-center rounded-md", it.tone)}>
+          <span className={cn("grid size-7 shrink-0 place-items-center rounded-md", it.tone)}>
             <it.icon className="size-4" />
           </span>
-          <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-zinc-50">{it.title}</span>
+          <span title={it.title} className="min-w-0 flex-1 truncate text-sm font-semibold text-zinc-50">{it.title}</span>
           <span className="shrink-0 text-xs text-zinc-500 tabular-nums">
             {it.items.length} case{it.items.length === 1 ? "" : "s"}
           </span>
           <ArrowRight className="size-4 shrink-0 text-zinc-600 transition-colors duration-200 group-hover:text-zinc-200" />
         </button>
       ))}
+    </div>
+  );
+}
+
+// ---- 72-hour rule: who holds each critical case now, and who gets it next ----
+const RUNG_TONE = ["text-zinc-50", "text-amber-400", "text-red-400"];
+const RUNG_EDGE = ["border-white/15", "border-amber-500/40", "border-red-500/50"];
+
+function EscalationLadder({ queue, onPick, onOpen }: { queue: Triaged[]; onPick: (i: Inspection) => void; onOpen: (id: string) => void }) {
+  const rungs = escalationLadder(queue);
+  const next = nextForwards(queue, 3);
+  return (
+    <div className="flex h-full flex-col gap-3">
+      <div className="grid shrink-0 grid-cols-[1fr_auto_1fr_auto_1fr] items-stretch gap-2">
+        {LADDER.map((r, i) => {
+          const items = rungs[i];
+          const risk = items.filter((t) => t.sla.state === "at-risk").length;
+          const sub = i === 0 ? `${risk} with < 24 h left` : i === 1 ? "missed 72 h" : "24 h + overdue";
+          return (
+            <Fragment key={r.authority}>
+              {i > 0 && <ChevronRight className="size-5 self-center text-zinc-600" />}
+              <button
+                onClick={() => onPick({ title: `${r.authority} · ${items.length} case${items.length === 1 ? "" : "s"} on the 72 h clock`, subtitle: `Holds cases ${r.window} after the report · ${sub}`, items })}
+                title={`Open the cases held by the ${r.authority}`}
+                className={cn("min-w-0 rounded-lg border bg-white/[0.02] px-3 py-2 text-left transition-colors duration-200 hover:bg-white/[0.05]", RUNG_EDGE[i])}
+              >
+                <div className="text-xs text-zinc-500 tabular-nums">{r.window}</div>
+                <div className="truncate text-sm font-medium text-zinc-200">{r.authority}</div>
+                <div className="flex items-baseline gap-2">
+                  <span className={cn("text-[28px] leading-tight font-semibold tabular-nums", EASE, items.length ? RUNG_TONE[i] : "text-zinc-600")}>{items.length}</span>
+                  <span className="truncate text-xs text-zinc-500 tabular-nums">{sub}</span>
+                </div>
+              </button>
+            </Fragment>
+          );
+        })}
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="mb-1 text-xs tracking-[0.15em] text-zinc-500">NEXT AUTO-FORWARD</div>
+        {next.length ? (
+          <div className="min-h-0 flex-1 divide-y divide-white/10 overflow-hidden">
+            {next.map((f) => (
+              <button
+                key={f.item.id}
+                onClick={() => onOpen(f.item.id)}
+                title="Open the Decision Packet on the map"
+                className="group flex w-full items-center gap-3 px-1 py-2 text-left text-sm transition-colors duration-200 hover:bg-white/[0.04]"
+              >
+                <span className="w-[74px] shrink-0 font-mono text-xs text-zinc-400">{f.item.id}</span>
+                <span className="min-w-0 flex-1 truncate text-zinc-200">
+                  {f.item.title} <span className="text-zinc-500">· {f.item.locality}</span>
+                </span>
+                <span className="shrink-0 text-xs text-zinc-400">to {f.to}</span>
+                <span className={cn("w-[62px] shrink-0 text-right font-mono text-xs tabular-nums", f.inMs < 24 * H ? "text-red-400" : "text-amber-400")}>{formatIn(f.inMs)}</span>
+                <ArrowRight className="size-4 shrink-0 text-zinc-600 transition-colors duration-200 group-hover:text-zinc-200" />
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="text-sm text-zinc-500">No critical case is on the clock.</div>
+        )}
+      </div>
     </div>
   );
 }

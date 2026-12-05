@@ -2,14 +2,16 @@
 
 **Problem statement:** PS3 — Evidence-based public-infrastructure maintenance
 **Project:** MNG//INFRA, Mangaluru / Dakshina Kannada
-**Last reviewed:** 4 December 2026
+**Last reviewed:** 5 December 2026
 **Evaluation checkpoints:** 5 PM, 11 PM, 5 AM, and 11 AM. Update this record at each checkpoint.
 
 ## Models and tools
 
 - **Models/services called by the running app:** None. The command bar's “AI Commander” label refers to a local deterministic intent parser; it makes no model or network call.
-- **Development assistance/tools:** Team confirmation required. Before evaluation, list any AI models, assistants, or other material development tools used, or state “None.” Do not infer this from the app implementation.
-- **Runtime requirement:** The app's core flows run locally without an external service. OpenStreetMap standard tiles are an optional network-backed map layer with an offline grid fallback.
+- **AI coding assistants:** Claude Code (Anthropic) and OpenAI Codex were used during development for code generation, refactoring, debugging, documentation drafts and UI checks. Every change was reviewed by a team member, verified with `npm run check`, `npm run lint` and `npm run build`, and committed under that member's own identity.
+- **AI-generated media:** the three CAM-04 sample street clips (`public/cam/*.mp4`, posters `*.jpg`) were generated with Google Gemini (Veo). The nine case snapshots (`public/evidence/mng-*.jpg`) were generated with Google Gemini. None of it is real footage of Mangaluru; in the app it is badged `SIMULATED CAM FEED` or `SIMULATED FIELD SNAPSHOT` and adds no evidence points to any score.
+- **Other development tools:** Git and GitHub (private repository), Node.js/npm, `tsx` self-checks, ESLint, Playwright (screenshot checks at 1920×1080, 1366×768 and 390 px), ffmpeg (clip compression) and cloudflared (public demo link).
+- **Runtime requirement:** The app's core flows run locally without an external service. OpenStreetMap standard tiles are an optional network-backed map layer with an offline grid fallback; the Open-Meteo rainfall forecast is optional too.
 
 ## Human review
 
@@ -38,19 +40,24 @@ Policy lenses are:
 
 ## APIs, datasets, and libraries
 
-- **App APIs:** local Next.js route handlers for `/api/reports`, `/api/stream` (SSE), `/api/lan`, `/api/reporter`, `/api/ledger`, `/api/commander` and `/api/simulate`.
+- **App APIs:** local Next.js route handlers for `/api/reports`, `/api/stream` (SSE), `/api/lan`, `/api/reporter`, `/api/ledger`, `/api/commander`, `/api/simulate`, `/api/rti` and `/api/forecast`.
 - **External API/data:** No external infrastructure API or official dataset is currently wired in. The infrastructure records, condition/usage/cascade values, ward service-gap values, and locality coordinates are synthetic or illustrative. Locality coordinates are approximate centroids, not surveyed asset locations.
 - **Map tiles:** OpenStreetMap standard tiles, optional and keyless; network access is needed to display tiles. Offline grid fallback is available.
 - **Crew routes:** public OSRM demo router (`router.project-osrm.org`), optional; only depot and incident coordinates are sent. Offline, a deterministic local street-grid path is drawn instead.
+- **Rainfall forecast:** Open-Meteo hourly forecast (`api.open-meteo.com`, no key), fetched by `GET /api/forecast` at most every 30 min; only Mangaluru's city-centre coordinates are sent. Drains gain up to 12 priority points, scaled by cascade risk, when 10 mm or more is forecast in 48 h. Offline, the last good forecast or a labelled empty one is used. `Monsoon drill` replaces it with a deterministic illustrative heavy-rain spell (about 170 mm in 48 h) badged `MONSOON DRILL`.
 - **Depots:** 4 municipal yards (Lalbagh, Kavoor, Kankanady, Baikampady) at approximate area coordinates chosen for the demo, not surveyed addresses.
-- **Case snapshots:** nine seed cases carry illustrative images in `public/evidence/`, badged `SIMULATED FIELD SNAPSHOT`. They are display only and add no evidence points to the score.
-- **CAM-04 feed:** shows the newest `/field` photo; otherwise three bundled sample street clips in `public/cam/` (illustrative, not real CCTV footage), badged `SIMULATED CAM FEED`. No real camera or webcam API is used.
+- **Defect liability (DLP):** seven seed assets carry illustrative repair records (contractor, work order, completion date, DLP months, amount paid). Contractor names and work orders are fictional. A case reported inside the DLP is shown as the contractor's to fix at their own cost; `Issue DLP notice` records the notice in the action ledger only and sends nothing.
+- **72-hour rule:** critical-class cases (severity 4+, cascade 75+ or condition 80+) are forwarded from the Ward Engineer to the Executive Engineer after 72 h and to the Commissioner, MCC after 96 h by the server SLA sweep. The ladder reflects the demo policy, not an MCC order.
+- **Case snapshots:** nine seed cases carry AI-generated illustrative images (Google Gemini) in `public/evidence/`, badged `SIMULATED FIELD SNAPSHOT`. They are display only and add no evidence points to the score.
+- **CAM-04 feed:** shows the newest `/field` photo; otherwise three bundled sample street clips in `public/cam/` (AI-generated with Google Gemini Veo, compressed with ffmpeg; not real CCTV footage), badged `SIMULATED CAM FEED`. No real camera or webcam API is used.
 - **Analytics & exports:** the Analytics & Intel charts and both exports are computed in the browser from the live triage store. The anonymized risk feed (JSON) and RTI/audit log (CSV) carry no reporter or device identifiers, photos or free-text notes; incident locations are rounded to about 100 m. Seed records, ward service gaps and costs are illustrative demo values. The 7-day resolution trend starts from a deterministic illustrative baseline per day; live reports are added on top and today's SLA compliance is the live figure.
 - **Action ledger:** recorded in the server's memory and streamed over SSE (`/api/ledger` accepts operator-side entries from an allow-list of actors). Seed history is backfilled from seed records; the ledger resets on restart.
 - **Citizen RTI requests:** filed live from `/citizen` through `POST /api/rti`. Only the question and the chosen ward/asset type are stored, in the action ledger; the device ID is used only for the 3-per-day quota and is never written to the ledger or exported. No name, address or RTI fee is collected (demo).
 - **Illustrative placeholders:** the 4 sample RTI requests and the enterprise risk-API subscribers (segments, org counts, call volumes) are business-model placeholders, not real applications or contracts. RTI audit packets themselves are built from live, anonymized triage records. Insight thumbnails without a `/field` photo are locally drawn and badged `SIMULATED FIELD SNAPSHOT`.
 - **Public link:** optional Cloudflare quick tunnel (`npm run share`); the header reads the current link from cloudflared's local metrics endpoint.
-- **Runtime libraries:** Next.js App Router, React, TypeScript, Tailwind CSS, Leaflet, Lucide, Base UI, and project UI primitives. Package versions are recorded in `package.json` / `package-lock.json`.
+- **Runtime libraries:** Next.js 16 (App Router), React 19, TypeScript 5, Tailwind CSS 4 with `tw-animate-css`, Leaflet 1.9 (canvas renderer), Lucide icons, Base UI, `class-variance-authority` and shadcn/ui-style primitives. Fonts: Geist and Geist Mono via `next/font` (self-hosted at build). Exact versions are in `package.json` / `package-lock.json`.
+- **Browser APIs:** EventSource (SSE live feed), Geolocation (only when a citizen taps to use their location), camera/file input with canvas downscaling for photos, `localStorage` for the device ID, language choice and the citizen's own report/RTI history, and Clipboard for copying links.
+- **Languages:** `/citizen` has English and Kannada; the Kannada strings were written by the team.
 - **Deterministic simulation:** seeded `mulberry32` generator; stress action creates 500 reproducible alerts.
 
 ## Reusable and pre-existing components
@@ -61,21 +68,21 @@ Policy lenses are:
 
 ## Team contributions
 
-Replace role labels with teammate names and confirm each person's actual work before evaluation.
+Each person confirms their own row before evaluation.
 
 | Teammate | Current ownership record | Confirmed contribution / additions |
 | --- | --- | --- |
-| Member 1 — name needed | Priority engine and data model | Pending team confirmation |
-| Member 2 — name needed | Command-center HUD and map | Pending team confirmation |
-| Member 3 — name needed | Field route and SSE | Pending team confirmation |
-| Member 4 — name needed | Pitch, declarations, and demo script | Pending team confirmation |
+| Ahmad Anshab | Lead: command-center HUD and map, priority engine, analytics, audit and compliance, monsoon forecast, contractor accountability, declarations | Pending team confirmation |
+| Ningaraj | Backend: report intake, store and SSE, API routes | Pending team confirmation |
+| Ashitha | Citizen portal (`/citizen`) frontend and Kannada language support | Pending team confirmation |
 
 ## Known limitations and risks
 
 - Reports and reporter state are held in memory; restarting the server resets demo data.
 - Field-submitted condition/usage estimates are not equivalent to an inspector's measured assessment.
 - The synthetic scores and localities are demonstrative, not official municipal records or an operational maintenance recommendation.
-- Cost estimates use category heuristics; crew ETA assumes one depot and a fixed 22 km/h city speed, not live routing.
+- Cost estimates use category heuristics; crew ETA uses the nearest of 4 depots at a fixed 22 km/h city average. OSRM supplies the drawn route only, and the on-map crew drive is time-compressed for the demo.
+- The monsoon boost is a priority heuristic on forecast rainfall, not a hydrological or drainage-capacity model.
 - No authentication is implemented; the field route is open to devices on the demo LAN.
 - Reporter identity is browser/device storage and can be reset by clearing it; it is not verified identity.
 - Ward service-gap values are illustrative and must not be presented as an official equity index.

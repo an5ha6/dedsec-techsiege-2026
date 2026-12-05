@@ -113,6 +113,8 @@ export interface Report {
   photo?: string;
   /** Bundled illustrative image for a seed case. Display only: never counted as evidence in the score. */
   snapshot?: string;
+  /** Last contractor repair on this asset; a failure inside its defect liability period is the contractor's to fix. */
+  lastRepair?: Repair;
   verified: boolean;
   status: Status;
   source: Source;
@@ -180,6 +182,28 @@ export const T0 = Date.UTC(2026, 11, 4, 3, 30);
 
 // Age of each seed item in hours relative to the anchor, so SLA states look the same whenever the demo runs.
 // 1001 breached (escalated), 1014 breached 24 h+ (Commissioner), 1016/1003 at risk.
+export interface Repair {
+  contractor: string;
+  workOrder: string;
+  completedAt: number;
+  /** Defect liability period in months (contract clause: contractor rectifies defects at own cost). */
+  dlpMonths: number;
+  /** What the city paid for that repair. */
+  paidInr: number;
+}
+
+/** Illustrative contractor repair history for seed assets: [seed number, contractor, work order, months ago, DLP months, paid ₹]. */
+const REPAIRS: [number, string, string, number, number, number][] = [
+  [1002, "Coastal Roadworks", "MCC/RD/2026/118", 4, 24, 680_000],
+  [1006, "Coastal Roadworks", "MCC/RD/2026/071", 9, 24, 410_000],
+  [1017, "Coastal Roadworks", "MCC/RD/2025/233", 11, 12, 95_000],
+  [1011, "Kudla Civil Works", "MCC/SW/2026/044", 7, 12, 180_000],
+  [1021, "Kudla Civil Works", "MCC/SW/2026/102", 3, 12, 60_000],
+  [1014, "Sahyadri Bridges & Structures", "MCC/BR/2025/009", 20, 36, 2_450_000],
+  [1010, "Netravati Infra Projects", "MCC/RD/2025/151", 14, 12, 1_120_000],
+];
+export const MONTH = 30.44 * 86_400_000;
+
 /** Seed cases with a bundled illustrative snapshot in public/evidence/. */
 const SNAPSHOTS = new Set([1001, 1002, 1006, 1010, 1011, 1014, 1015, 1016, 1021]);
 
@@ -209,8 +233,14 @@ export function seedReports(anchor = T0): Report[] {
       note,
       createdAt: anchor - AGE_H[i] * 3_600_000,
       ...(SNAPSHOTS.has(1001 + i) ? { snapshot: `/evidence/mng-${1001 + i}.jpg` } : {}),
+      ...repairFor(1001 + i, anchor),
     };
   });
+}
+
+function repairFor(n: number, anchor: number): { lastRepair?: Repair } {
+  const r = REPAIRS.find((x) => x[0] === n);
+  return r ? { lastRepair: { contractor: r[1], workOrder: r[2], completedAt: Math.round(anchor - r[3] * MONTH), dlpMonths: r[4], paidInr: r[5] } } : {};
 }
 
 // ---- Command action ledger ----

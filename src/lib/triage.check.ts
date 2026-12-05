@@ -7,10 +7,11 @@ import { POST as simulate } from "../app/api/simulate/route";
 import { all, ledger } from "./store";
 import { POST as ledgerPost } from "../app/api/ledger/route";
 import { POST as rtiPost } from "../app/api/rti/route";
-import { citizenRtiRequests, isFulfilled, ledgerCsv, RTI_REQUESTS, rtiDaysLeft, rtiPacket } from "./compliance";
+import { citizenRtiRequests, contractorScorecard, isFulfilled, ledgerCsv, RTI_REQUESTS, rtiDaysLeft, rtiPacket } from "./compliance";
+import { drillForecast, monsoonBoost, parseOpenMeteo, RAIN_THRESHOLD_MM } from "./forecast";
 import { citizenStatus, fromServer, toEvidence } from "./citizen-sync";
 import { fallbackRoute, pointAlong } from "./route";
-import { anonymizedRiskFeed, auditLogCsv, evidenceIntegrity, hazardByWard, lensComparison, resolutionTrend, slaBreakdown } from "./analytics";
+import { anonymizedRiskFeed, auditLogCsv, escalationLadder, evidenceIntegrity, formatIn, hazardByWard, lensComparison, nextForwards, resolutionTrend, slaBreakdown } from "./analytics";
 import {
   adjustTrust,
   applyAutoEscalation,
@@ -37,6 +38,44 @@ const H = 3_600_000;
 const now = T0;
 const seed = seedReports(T0);
 const q = buildQueue(seed, { now });
+
+// Monsoon forecast: drains only, nothing below the threshold, and the drill lifts drains without touching roads.
+{
+  assert.equal(monsoonBoost("drain", 90, RAIN_THRESHOLD_MM - 0.1), 0, "no boost below the rain threshold");
+  assert.equal(monsoonBoost("road", 90, 200), 0, "rain boosts drains only");
+  assert.ok(monsoonBoost("drain", 90, 200) <= 12 && monsoonBoost("drain", 90, 200) > monsoonBoost("drain", 30, 200), "boost capped and scaled by cascade");
+  const drill = drillForecast(now);
+  assert.equal(drill.hourly.length, 48);
+  const wet = buildQueue(seed, { now, rain48: drill.rain48 });
+  const score = (xs: typeof q, id: string) => xs.find((t) => t.id === id)!.score;
+  const drain = seed.find((r) => r.category === "drain")!;
+  const road = seed.find((r) => r.category === "road")!;
+  assert.ok(score(wet, drain.id) > score(q, drain.id), "drill raises drain priority");
+  assert.equal(score(wet, road.id), score(q, road.id), "drill leaves roads alone");
+  const start = new Date(now + 19_800_000).toISOString().slice(0, 13);
+  const f = parseOpenMeteo({ hourly: { time: [`${start}:00`, "2099-01-01T01:00"], precipitation: [2.5, null] } }, now)!;
+  assert.deepEqual([f.source, f.rain48, f.peak], ["live", 2.5, 2.5], "Open-Meteo hourly parses from the current IST hour");
+  assert.equal(parseOpenMeteo({}, now), null);
+}
+
+// Defect liability: a repair that fails inside its DLP is the contractor's to fix.
+{
+  const byId = (id: string) => q.find((t) => t.id === id)!;
+  assert.equal(byId("MNG-1002").liability?.active, true, "4-month-old repair with 24-month DLP is under liability");
+  assert.equal(byId("MNG-1010").liability?.active, false, "14-month-old repair with 12-month DLP has expired");
+  assert.ok(byId("MNG-1002").flags.some((x) => x.text.includes("defect liability")), "DLP flag shown on the case");
+  const card = contractorScorecard(q, []);
+  assert.ok(card[0].recoverableInr > 0 && card.every((r, i) => !i || card[i - 1].recoverableInr >= r.recoverableInr), "scorecard sorted by recoverable");
+}
+
+// 72-hour rule: forwards come soonest first and the ladder holds every open critical-class case once.
+{
+  const fw = nextForwards(q, 10);
+  assert.ok(fw.every((x, i) => !i || fw[i - 1].inMs <= x.inMs), "forwards sorted soonest first");
+  assert.ok(fw.every((x) => x.to !== "Ward Engineer"), "cases only ever move up");
+  assert.equal(new Set(escalationLadder(q).flat().map((t) => t.id)).size, escalationLadder(q).flat().length);
+  assert.deepEqual([formatIn(-1), formatIn(5 * H + 12 * 60_000), formatIn(30 * H)], ["now", "5h 12m", "1d 6h"]);
+}
 
 // Empty and malformed numeric inputs remain bounded and deterministic.
 assert.deepEqual(buildQueue([], { now }), []);

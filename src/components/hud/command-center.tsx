@@ -7,6 +7,10 @@ import { clientEntry, mergeLedger, patchReport, useReports } from "@/lib/use-rep
 import { cn } from "@/lib/utils";
 import { TacticalMap, type CrewRoute, type Tiles } from "./tactical-map";
 import { OpticalFeed } from "./optical-feed";
+import { MonsoonWatch } from "./monsoon-watch";
+import { drillForecast, offlineForecast, RAIN_THRESHOLD_MM, type Forecast } from "@/lib/forecast";
+import { formatIn, nextForwards } from "@/lib/analytics";
+import { DLP_NOTICE, noticeIssued } from "@/lib/compliance";
 import { AnalyticsView } from "./analytics-view";
 import { AuditView } from "./audit-view";
 import { TriageDrawer } from "./triage-drawer";
@@ -38,6 +42,8 @@ export function CommandCenter() {
   const [view, setView] = useState<"map" | "intel" | "audit">("map");
   const [decl, setDecl] = useState(false);
   const [clock, setClock] = useState("");
+  const [forecast, setForecast] = useState<Forecast | null>(null);
+  const [drill, setDrill] = useState(false);
 
   useEffect(() => {
     const tick = () => setClock(new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata" }));
@@ -54,9 +60,17 @@ export function CommandCenter() {
         .catch(() => setLan(`${location.origin}/field`));
     share();
     const s = setInterval(share, 20_000);
+    const rain = () =>
+      fetch("/api/forecast")
+        .then((r) => r.json())
+        .then((f: Forecast) => setForecast(f))
+        .catch(() => setForecast(offlineForecast(Date.now())));
+    rain();
+    const w = setInterval(rain, 30 * 60_000);
     return () => {
       clearInterval(t);
       clearInterval(s);
+      clearInterval(w);
     };
   }, []);
 
@@ -91,8 +105,18 @@ export function CommandCenter() {
     setWeightsRaw(w);
   }
 
+  const weather = useMemo(() => (drill ? drillForecast(0) : forecast), [drill, forecast]);
+  const rain48 = weather?.rain48 ?? 0;
   const allReports = useMemo(() => (sim ? [...reports, ...sim.reports] : reports), [reports, sim]);
-  const fullQueue = useMemo(() => buildQueue(allReports, { weights, equity, now }), [allReports, weights, equity, now]);
+  const fullQueue = useMemo(() => buildQueue(allReports, { weights, equity, now, rain48 }), [allReports, weights, equity, now, rain48]);
+  // Same queue without the forecast, to show which drains the rain moved up.
+  const dryRank = useMemo(() => {
+    if (rain48 < RAIN_THRESHOLD_MM || view !== "map") return null;
+    return new Map(buildQueue(allReports, { weights, equity, now }).map((t, i) => [t.id, i]));
+  }, [allReports, weights, equity, now, rain48, view]);
+  const boosted = fullQueue.filter((t) => !CLOSED.includes(t.status) && t.adjustments.some((a) => a.label.startsWith("Monsoon")));
+  const moved = dryRank ? fullQueue.filter((t, i) => boosted.includes(t) && i < (dryRank.get(t.id) ?? i)).length : 0;
+  const forwards = nextForwards(fullQueue, 1);
   const queue = useMemo(
     () => fullQueue.filter((t) => (!category || t.category === category) && (!loc || t.locality === loc)),
     [fullQueue, category, loc],
@@ -139,6 +163,14 @@ export function CommandCenter() {
     select(id);
   }
 
+  function toggleDrill() {
+    const on = !drill;
+    setDrill(on);
+    const f = on ? drillForecast(0) : forecast;
+    say(on ? `Monsoon drill: ${Math.round(f?.rain48 ?? 0)} mm in 48 h. Drains at flood risk move up the queue.` : "Monsoon drill ended. Back to the live forecast.");
+    log({ actor: "OPERATOR", kind: "POLICY", action: on ? "monsoon drill on" : "monsoon drill off", justification: on ? `Illustrative ${Math.round(f?.rain48 ?? 0)} mm / 48 h scenario applied to drain priority` : "Live forecast restored" });
+  }
+
   function select(id: string) {
     setSelectedId(id);
     const t = fullQueue.find((q) => q.id === id);
@@ -154,7 +186,7 @@ export function CommandCenter() {
     }
     const t0 = performance.now();
     const alerts = generateAlerts(500, 2026, now);
-    const q = buildQueue([...reports, ...alerts], { weights, equity, now });
+    const q = buildQueue([...reports, ...alerts], { weights, equity, now, rain48 });
     const cl = cluster(q);
     const ms = performance.now() - t0;
     setSim({ reports: alerts, ms, clusters: cl.length });
@@ -262,7 +294,7 @@ export function CommandCenter() {
             <kbd className="font-mono text-[10px] text-zinc-600">↵</kbd>
           </form>
           {replyOpen && reply && (
-            <div role="status" className="absolute top-10 right-0 left-0 z-[700] animate-in border border-amber-500/40 bg-[#0b0c0f]/95 px-3 py-2 font-mono text-[11px] text-zinc-200 shadow-xl duration-200 fade-in slide-in-from-top-1">
+            <div role="status" className="absolute top-10 left-0 z-[700] w-max max-w-full animate-in border border-amber-500/40 bg-[#0b0c0f]/95 px-3 py-2 font-mono text-[11px] text-zinc-200 shadow-xl duration-200 fade-in slide-in-from-top-1">
               {reply}
             </div>
           )}
@@ -359,6 +391,7 @@ export function CommandCenter() {
             reports={allReports}
             now={now}
             simulated={!!sim}
+            rain48={rain48}
             onOpen={openPacket}
             kpis={{ active: active.length, critical, breached, atRisk, p50, health, crews, backlogInr: active.reduce((s, t) => s + t.costInr, 0) }}
           />
@@ -370,8 +403,11 @@ export function CommandCenter() {
           <div className="absolute top-3 right-3 z-[500]">
             <OpticalFeed reports={allReports} />
           </div>
+          <div className="absolute top-3 left-3 z-[500]">
+            <MonsoonWatch forecast={weather} drill={drill} onDrill={toggleDrill} boosted={boosted} moved={moved} onOpen={select} />
+          </div>
           {last && (
-            <div key={last.report.id} className="pointer-events-none absolute top-3 left-3 z-[500] border border-amber-500/50 bg-[#07080A]/90 px-3 py-2 font-mono text-[11px]">
+            <div key={last.report.id} className="pointer-events-none absolute top-3 left-1/2 z-[500] -translate-x-1/2 animate-in border duration-300 fade-in slide-in-from-top-1 border-amber-500/50 bg-[#07080A]/90 px-3 py-2 font-mono text-[11px]">
               <div className="flex items-center gap-1.5 tracking-widest text-amber-400">
                 <Radio className="size-3" /> {last.corroborated ? "CORROBORATION MERGED" : "FIELD EVIDENCE RECEIVED"}
                 {last.latencyMs !== null && <span className="text-zinc-100 tabular-nums">· {last.latencyMs} ms</span>}
@@ -401,6 +437,12 @@ export function CommandCenter() {
             setLoc(null);
           }}
           act={act}
+          noticed={(id) => noticeIssued(id, ledger)}
+          onNotice={(t) => {
+            if (!t.liability) return;
+            log({ actor: "OPERATOR", kind: "POLICY", action: DLP_NOTICE, assetId: t.id, justification: `${t.liability.contractor} · WO ${t.liability.workOrder}: rectify at own cost (≈ ₹${(t.costInr / 1e5).toFixed(2)} L)` });
+            say(`Defect liability notice sent to ${t.liability.contractor} for ${t.id}.`);
+          }}
         />
       </main>
       )}
@@ -409,7 +451,12 @@ export function CommandCenter() {
       {view === "map" && (
       <footer className="grid h-[68px] shrink-0 grid-cols-7 border-t border-white/10 font-mono">
         <Metric label="ACTIVE CASES" value={active.length} sub={`${critical} critical`} accent={critical ? "crimson" : undefined} />
-        <Metric label="72 H CRITICAL SLA" value={`${breached} breached`} sub={`${atRisk} at risk · auto-escalated`} accent={breached ? "crimson" : atRisk ? "amber" : undefined} />
+        <Metric
+          label="72 H AUTO-FORWARD"
+          value={`${breached} breached`}
+          sub={forwards[0] ? `next ${forwards[0].item.id} → ${forwards[0].to.replace("Executive Engineer", "Exec. Eng.").split(",")[0]} · ${formatIn(forwards[0].inMs)}` : `${atRisk} at risk`}
+          accent={breached ? "crimson" : atRisk ? "amber" : undefined}
+        />
         <Metric label="P50 CREW RESPONSE" value={`${p50} min`} sub={last?.latencyMs != null ? `evidence ingest ${last.latencyMs} ms` : "median ETA, open queue"} />
         <Metric label="INFRA HEALTH INDEX" value={`${health}/100`} sub="100 − mean condition deficit" accent={health < 45 ? "crimson" : health < 60 ? "amber" : undefined} />
         <Metric label="CREWS DEPLOYED" value={`${crews}/${TOTAL_CREWS}`} sub={`${TOTAL_CREWS - crews} available`} accent={crews ? "amber" : undefined} />

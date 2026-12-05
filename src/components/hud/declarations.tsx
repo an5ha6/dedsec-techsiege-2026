@@ -7,7 +7,9 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
     title: "AI tools used",
     rows: [
       ["Models / services", "No model or AI service is called by the running app. The AI Commander label uses a local deterministic command parser."],
-      ["Development tools", "Team must confirm and list any AI models or tools used during development before each evaluation."],
+      ["Coding assistants", "Claude Code (Anthropic) and OpenAI Codex for code generation, refactoring, debugging and UI checks. Every change reviewed by the team, verified with npm run check, lint and build, and committed under the member's own identity"],
+      ["Generated media", "CAM-04 sample clips generated with Google Gemini (Veo); the nine case snapshots generated with Google Gemini. Not real footage; badged SIMULATED and never scored"],
+      ["Other tools", "Git/GitHub, Node.js, tsx self-checks, ESLint, Playwright screenshot checks, ffmpeg (clip compression), cloudflared (public link)"],
       ["Human review", "Team review is required for the scoring policy, seeded data, declarations, and demo outputs; record reviewer names and changes in DECLARATIONS.md."],
     ],
   },
@@ -20,8 +22,11 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
       ["Stress test", "Seeded PRNG (mulberry32), 500 deterministic alerts"],
       ["Depots", "4 municipal yards (Lalbagh, Kavoor, Kankanady, Baikampady) at approximate area coordinates chosen for the demo, not surveyed addresses"],
       ["Crew routes", "Public OSRM demo router (router.project-osrm.org) when online; otherwise an instant deterministic street-grid path. Only depot and incident coordinates are sent"],
-      ["Case snapshots", "Images on nine seed cases (public/evidence/) are illustrative, badged SIMULATED FIELD SNAPSHOT, and never add evidence points to a score"],
-      ["CAM-04 feed", "Shows the newest photo uploaded from /field. With none, it loops three bundled sample street clips (not real CCTV footage) badged SIMULATED CAM FEED; no real camera or webcam API is used"],
+      ["Case snapshots", "AI-generated images (Google Gemini) on nine seed cases (public/evidence/), badged SIMULATED FIELD SNAPSHOT, and never add evidence points to a score"],
+      ["Rainfall forecast", "Open-Meteo hourly forecast (api.open-meteo.com, no key) via /api/forecast, cached 30 min; only city-centre coordinates are sent. Drains gain up to 12 points at 10 mm+ in 48 h. Offline: last good or empty forecast. Monsoon drill is an illustrative deterministic spell"],
+      ["Defect liability", "Seven seed assets carry illustrative repair records; contractor names and work orders are fictional. A DLP notice is recorded in the ledger only and sends nothing"],
+      ["72-hour rule", "Critical-class cases move Ward Engineer → Executive Engineer after 72 h → Commissioner, MCC after 96 h via the server SLA sweep (demo policy, not an MCC order)"],
+      ["CAM-04 feed", "Shows the newest photo uploaded from /field. With none, it loops three bundled sample street clips (generated with Google Gemini Veo, not real CCTV footage) badged SIMULATED CAM FEED; no real camera or webcam API is used"],
       ["Analytics & Intel", "KPI tiles, priority distribution, policy-lens comparison and key insights computed live from the triage store. The 7-day resolution trend uses a deterministic illustrative baseline for past days plus live data for today. Seed records, ward service gaps and costs are illustrative demo values, not official MCC statistics"],
       ["Risk feed export", "Anonymized JSON built from an allow-list: ward-level hazard scores, SLA counts and cascading-risk indices plus incident category, score and location rounded to about 100 m. No reporter or device IDs, photos or free-text notes"],
       ["RTI / audit export", "CSV of report intake, escalation and flag events with authority and reason; carries no reporter or device identifiers"],
@@ -36,7 +41,9 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
   {
     title: "Architecture",
     rows: [
-      ["Frontend", "Next.js App Router, TypeScript, Tailwind, shadcn/ui, Lucide, Leaflet (canvas renderer)"],
+      ["Frontend", "Next.js 16 App Router, React 19, TypeScript, Tailwind CSS 4 + tw-animate-css, shadcn/ui on Base UI, Lucide, Leaflet (canvas renderer), Geist fonts"],
+      ["Browser APIs", "EventSource (SSE), Geolocation (only on tap), camera/file input with canvas downscale, localStorage (device ID, language, own reports), Clipboard"],
+      ["Languages", "/citizen in English and Kannada (Kannada strings written by the team)"],
       ["Priority engine", "Weighted condition, usage, cascading risk, and citizen-evidence points; source confidence and operational adjustments are shown in the decision packet."],
       ["Field route", "/field posts evidence → /api/reports → SSE /api/stream → command center"],
       ["Pre-existing / generic", "Project scaffolding and the reusable shadcn/ui-style primitives in src/components/ui; project-specific screens and triage logic are maintained in this repository."],
@@ -70,16 +77,15 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
     title: "Evaluation readiness",
     rows: [
       ["Checkpoints", "Before 5 PM, 11 PM, 5 AM, and 11 AM: update DECLARATIONS.md, run npm run check and npm run build, and manually walk through /, /field, report intake, and live updates."],
-      ["API / data review", "No external data API is required. OpenStreetMap tiles and OSRM routes need network access; the map falls back to an offline grid and local route paths. Verify any dataset or service added by teammates."],
+      ["API / data review", "No external data API is required. OpenStreetMap tiles, OSRM routes and the Open-Meteo forecast need network access; the map falls back to an offline grid and local route paths. Verify any dataset or service added by teammates."],
     ],
   },
   {
     title: "Member ownership",
     rows: [
-      ["Member 1", "Priority engine & data model — replace with contributor name and confirm scope."],
-      ["Member 2", "Command center HUD & map — replace with contributor name and confirm scope."],
-      ["Member 3", "Field route & SSE — replace with contributor name and confirm scope."],
-      ["Member 4", "Pitch, declarations, demo script — replace with contributor name and confirm scope."],
+      ["Ahmad Anshab", "Lead: command-center HUD and map, priority engine, analytics, audit and compliance, monsoon forecast, contractor accountability, declarations"],
+      ["Ningaraj", "Backend: report intake, store and SSE, API routes"],
+      ["Ashitha", "Citizen portal (/citizen) frontend and Kannada language support"],
     ],
   },
 ];

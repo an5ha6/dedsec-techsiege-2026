@@ -5,6 +5,7 @@ import {
   CLOSED,
   DEPOTS,
   LOCALITIES,
+  MONTH,
   SLA_HOURS,
   T0,
   locality,
@@ -15,6 +16,7 @@ import {
   type Source,
   type Status,
 } from "./domain";
+import { monsoonBoost } from "./forecast";
 
 export const FACTORS = ["condition", "usage", "cascade", "evidence"] as const;
 export type Factor = (typeof FACTORS)[number];
@@ -52,6 +54,8 @@ export interface ScoreCtx {
   equity: number;
   /** Clock for SLA maths. Passed in so scoring stays deterministic. */
   now: number;
+  /** Forecast rainfall over the next 48 h (mm); boosts drains at flood risk. */
+  rain48: number;
 }
 
 export type Band = "critical" | "high" | "medium" | "low";
@@ -83,6 +87,8 @@ export interface Triaged extends Report {
   trustLabel: string;
   flags: Flag[];
   sla: Sla;
+  /** Set when the asset has a contractor repair on record. */
+  liability?: Liability;
   authority: string;
   costInr: number;
   effortHours: number;
@@ -245,6 +251,26 @@ export function applyAutoEscalation(r: Report, now: number): Report | null {
   return a && { ...r, escalationLevel: a.level, escalations: [...(r.escalations ?? []), { at: now, level: a.level, reason: a.reason, auto: true, stage: a.stage }] };
 }
 
+// ---- Contractor defect liability ----
+
+export interface Liability {
+  contractor: string;
+  workOrder: string;
+  completedAt: number;
+  dlpEnd: number;
+  /** Failure falls inside the defect liability period: the contractor rectifies at own cost. */
+  active: boolean;
+  paidInr: number;
+}
+
+export function liabilityOf(r: Report, now: number): Liability | undefined {
+  const x = r.lastRepair;
+  if (!x) return undefined;
+  const dlpEnd = x.completedAt + x.dlpMonths * MONTH;
+  // The defect counts from when it was reported, not from today.
+  return { contractor: x.contractor, workOrder: x.workOrder, completedAt: x.completedAt, dlpEnd, active: Math.min(r.createdAt, now) < dlpEnd, paidInr: x.paidInr };
+}
+
 // ---- Scoring ----
 
 export const COST_BASE: Record<Category, number> = { road: 85_000, drain: 120_000, water: 65_000, lighting: 18_000, building: 150_000 };
@@ -286,6 +312,8 @@ export function triage(r: Report, ctx: Partial<ScoreCtx> = {}): Triaged {
   if (sla.state === "breached") adjustments.push({ label: "72 h SLA breached", pts: 8 });
   else if (sla.state === "at-risk") adjustments.push({ label: "72 h SLA at risk", pts: 4 });
   if (ctx.equity) adjustments.push({ label: `Ward service gap ${gap}/100`, pts: (ctx.equity * gap) / 100 });
+  const rain = monsoonBoost(r.category, r.cascade, ctx.rain48 ?? 0);
+  if (rain) adjustments.push({ label: `Monsoon forecast ${Math.round(ctx.rain48!)} mm / 48 h`, pts: rain });
   for (const a of adjustments) a.pts = Math.round(a.pts * 10) / 10;
 
   const score = clamp(Math.round(raw + adjustments.reduce((s, a) => s + a.pts, 0)));
@@ -302,6 +330,8 @@ export function triage(r: Report, ctx: Partial<ScoreCtx> = {}): Triaged {
   else if (r.evidenceCount >= 3) flags.push({ tone: "good", text: `Corroborated by ${r.evidenceCount} reports` });
   if (r.verified) flags.push({ tone: "good", text: "Field-verified by crew" });
   if (r.source !== "citizen") flags.push({ tone: "good", text: `${r.source === "sensor" ? "Sensor telemetry" : "Engineer inspection"} source` });
+  const liability = liabilityOf(r, now);
+  if (liability?.active) flags.push({ tone: "warn", text: `Under defect liability: ${liability.contractor} rectifies at own cost` });
 
   const reasons: string[] = [];
   const top = [...FACTORS].sort((a, b) => breakdown[b] - breakdown[a]);
@@ -323,6 +353,7 @@ export function triage(r: Report, ctx: Partial<ScoreCtx> = {}): Triaged {
     trustLabel: trustLabel(trust),
     flags,
     sla,
+    liability,
     authority: AUTHORITIES[Math.min(level, AUTHORITIES.length - 1)],
     costInr: Math.round((COST_BASE[r.category] * scale) / 500) * 500,
     effortHours: Math.round(EFFORT_BASE[r.category] * scale * 10) / 10,

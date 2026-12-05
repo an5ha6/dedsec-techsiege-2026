@@ -94,6 +94,37 @@ export function ledgerCsv(entries: LedgerEntry[]): string {
   return [head, ...entries.map((e) => [ist(e.at), e.actor, e.kind, e.action, e.assetId, e.scoreFrom, e.scoreTo, e.rankFrom, e.rankTo, e.justification])].map((r) => r.map(cell).join(",")).join("\n");
 }
 
+// ---- Contractor accountability (defect liability period) ----
+export const DLP_NOTICE = "DLP notice issued";
+export const noticeIssued = (id: string, ledger: LedgerEntry[]) => ledger.some((e) => e.assetId === id && e.action === DLP_NOTICE);
+
+export interface ContractorRow {
+  contractor: string;
+  /** Open cases on assets this contractor repaired, inside the defect liability period. */
+  underDlp: Triaged[];
+  /** Repair cost the city avoids by enforcing the DLP (estimated). */
+  recoverableInr: number;
+  noticed: number;
+  /** Failures after the DLP ran out: the city pays. */
+  expired: number;
+}
+
+/** Contractors ranked by repair cost the city can recover. */
+export function contractorScorecard(queue: Triaged[], ledger: LedgerEntry[]): ContractorRow[] {
+  const rows = new Map<string, ContractorRow>();
+  for (const t of queue) {
+    if (!t.liability || CLOSED.includes(t.status) || t.status === "rejected") continue;
+    const r = rows.get(t.liability.contractor) ?? { contractor: t.liability.contractor, underDlp: [], recoverableInr: 0, noticed: 0, expired: 0 };
+    if (t.liability.active) {
+      r.underDlp.push(t);
+      r.recoverableInr += t.costInr;
+      if (noticeIssued(t.id, ledger)) r.noticed++;
+    } else r.expired++;
+    rows.set(r.contractor, r);
+  }
+  return [...rows.values()].sort((a, b) => b.recoverableInr - a.recoverableInr);
+}
+
 export interface Subscriber {
   segment: string;
   orgs: number;

@@ -50,6 +50,9 @@ interface Props {
   clearFilter: () => void;
   act: (id: string, p: Patch) => void;
   now: number;
+  /** Whether a defect-liability notice already went to the contractor for this case. */
+  noticed: (id: string) => boolean;
+  onNotice: (t: Triaged) => void;
 }
 
 export function TriageDrawer({ queue, selected, onSelect, filterLabel, clearFilter, ...packet }: Props) {
@@ -108,7 +111,9 @@ export function TriageDrawer({ queue, selected, onSelect, filterLabel, clearFilt
 
 type PacketProps = Omit<Props, "queue" | "selected" | "onSelect" | "filterLabel" | "clearFilter"> & { t: Triaged };
 
-function DecisionPacket({ t, act, now }: PacketProps) {
+const day = (ms: number) => new Date(ms).toLocaleDateString("en-IN", { dateStyle: "medium", timeZone: "Asia/Kolkata" });
+
+function DecisionPacket({ t, act, now, noticed, onNotice }: PacketProps) {
   const [reason, setReason] = useState("");
   const closed = CLOSED.includes(t.status);
   const level = t.escalationLevel ?? 0;
@@ -199,6 +204,37 @@ function DecisionPacket({ t, act, now }: PacketProps) {
             </form>
           )}
         </Section>
+
+        {/* Contractor defect liability */}
+        {t.liability && (
+          <Section
+            title="DEFECT LIABILITY"
+            right={
+              <span className={cn("border px-1.5 py-px", t.liability.active ? "border-amber-500/50 text-amber-300" : "border-white/15 text-zinc-500")}>
+                {t.liability.active ? "UNDER DLP · CONTRACTOR PAYS" : "DLP EXPIRED · CITY PAYS"}
+              </span>
+            }
+          >
+            <div className="text-[13px] text-zinc-100">
+              {t.liability.contractor} <span className="font-mono text-[10px] text-zinc-500">· WO {t.liability.workOrder}</span>
+            </div>
+            <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+              Repaired {day(t.liability.completedAt)} for {inr(t.liability.paidInr)} · liability {t.liability.active ? "until" : "ended"} {day(t.liability.dlpEnd)}
+            </div>
+            {t.liability.active && (
+              <div className="mt-2 flex items-center gap-2">
+                <span className="min-w-0 flex-1 text-[11px] text-amber-200/90">Failed inside the defect liability period: contractor rectifies at own cost, saving ≈ {inr(t.costInr)}.</span>
+                <button
+                  onClick={() => onNotice(t)}
+                  disabled={noticed(t.id)}
+                  className="h-7 shrink-0 border border-amber-500/50 bg-amber-500/10 px-2.5 font-mono text-[10px] tracking-wider text-amber-300 transition-colors duration-150 enabled:hover:bg-amber-500/20 disabled:border-emerald-500/40 disabled:bg-transparent disabled:text-emerald-300"
+                >
+                  {noticed(t.id) ? "✓ NOTICE ISSUED" : "ISSUE DLP NOTICE"}
+                </button>
+              </div>
+            )}
+          </Section>
+        )}
 
         {/* Evidence & trust */}
         <Section
