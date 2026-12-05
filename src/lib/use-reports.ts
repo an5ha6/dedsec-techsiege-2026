@@ -35,16 +35,44 @@ export function useReports() {
     }, 0);
     const tick = setInterval(() => setNow(Date.now()), 15_000);
 
+    const applySnapshot = (e: Extract<StreamEvent, { type: "snapshot" }>) => {
+      gotSnapshot = true;
+      setReports(e.reports);
+      if (e.ledger) setLedger((local) => mergeLedger(e.ledger!, local.filter((x) => x.id.startsWith("C-"))));
+      setNow(Date.now());
+    };
+
+    // Some proxies (Cloudflare quick tunnels) hold event streams back, so the page never hears a word.
+    // If the stream stays silent, fall back to polling a JSON snapshot every few seconds.
+    let rev = -1;
+    let pollTimer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        const res = await fetch(`/api/stream?poll=${rev}`, { cache: "no-store" });
+        if (res.status === 200) {
+          const snap = (await res.json()) as Extract<StreamEvent, { type: "snapshot" }> & { rev: number };
+          rev = snap.rev;
+          applySnapshot(snap);
+        }
+        setLink(res.ok ? "live" : "offline");
+      } catch {
+        setLink("offline");
+      }
+      pollTimer = setTimeout(poll, 3000);
+    };
+
     const es = new EventSource("/api/stream");
+    const silent = setTimeout(() => {
+      if (gotSnapshot) return;
+      es.close();
+      void poll();
+    }, 5000);
     es.onopen = () => setLink("live");
     es.onerror = () => setLink("offline"); // EventSource retries on its own
     es.onmessage = (m) => {
       const e = JSON.parse(m.data) as StreamEvent;
       if (e.type === "snapshot") {
-        gotSnapshot = true;
-        setReports(e.reports);
-        if (e.ledger) setLedger((local) => mergeLedger(e.ledger!, local.filter((x) => x.id.startsWith("C-"))));
-        setNow(Date.now());
+        applySnapshot(e);
         return;
       }
       if (e.type === "ledger") {
@@ -62,6 +90,8 @@ export function useReports() {
     };
     return () => {
       clearTimeout(boot);
+      clearTimeout(silent);
+      clearTimeout(pollTimer);
       clearInterval(tick);
       es.close();
     };

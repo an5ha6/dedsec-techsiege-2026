@@ -35,6 +35,8 @@ interface Store {
   rtiSeq: number;
   /** Device ID → filing times, for the RTI quota only; never written to the ledger. */
   rtiByDevice: Map<string, number[]>;
+  /** Bumped on every broadcast so pollers can skip unchanged snapshots. */
+  rev?: number;
 }
 
 const SWEEP_MS = 30_000;
@@ -73,8 +75,11 @@ export function subscribe(fn: Listener) {
 }
 
 function emit(e: StreamEvent) {
+  store.rev = (store.rev ?? 0) + 1;
   for (const fn of store.listeners) fn(e);
 }
+
+export const revision = () => store.rev ?? 0;
 
 function put(r: Report, extra: { created?: boolean; corroborated?: boolean } = {}) {
   store.reports.set(r.id, r);

@@ -7,6 +7,7 @@ import { POST as simulate } from "../app/api/simulate/route";
 import { all, ledger } from "./store";
 import { POST as ledgerPost } from "../app/api/ledger/route";
 import { POST as rtiPost } from "../app/api/rti/route";
+import { GET as streamGet } from "../app/api/stream/route";
 import { citizenRtiRequests, contractorScorecard, isFulfilled, ledgerCsv, RTI_REQUESTS, rtiDaysLeft, rtiPacket } from "./compliance";
 import { drillForecast, monsoonBoost, parseOpenMeteo, RAIN_THRESHOLD_MM } from "./forecast";
 import { citizenStatus, fromServer, toEvidence } from "./citizen-sync";
@@ -336,6 +337,14 @@ async function checkApiInputs() {
     await file({ deviceId: dev, subject: "Second request for the same ward" });
     await file({ deviceId: dev, subject: "Third request for the same ward" });
     assert.equal((await file({ deviceId: dev, subject: "Fourth request should hit the quota" })).status, 429, "RTI quota is 3 per device per day");
+  }
+
+  // Poll fallback (for tunnels that buffer SSE): a snapshot with a revision, then 204 until something changes.
+  {
+    const first = await streamGet(new Request("http://localhost/api/stream?poll=-1"));
+    const { rev, reports } = (await first.json()) as { rev: number; reports: Report[] };
+    assert.ok(reports.length > 0, "poll snapshot carries reports");
+    assert.equal((await streamGet(new Request(`http://localhost/api/stream?poll=${rev}`))).status, 204, "unchanged snapshot is skipped");
   }
 
   // Stress test adds 500 alerts next to live reports, and RESET removes only those.
